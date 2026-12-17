@@ -64,14 +64,27 @@ fn write_ppm(path: &Path, px: &[u32], w: u32, h: u32) -> std::io::Result<()> {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let kind: Kind = std::env::args()
-        .nth(1)
+    let mut args = std::env::args().skip(1);
+    let kind: Kind = args
+        .next()
         .unwrap_or_else(|| "headless".to_owned())
         .parse()?;
-    let window = WindowConfig::new("Phoenix Sandbox", (320.0, 180.0));
-    let config = HostConfig::new(kind, window)
-        .with_arena_bytes(1 << 20)
-        .with_max_frames(3);
+    let frames: Option<u64> = args.next().and_then(|value| value.parse().ok());
+
+    let mut window = WindowConfig::new("Phoenix Sandbox", (320.0, 180.0));
+    // Windowed backends scale the 320x180 logical canvas to a 3x window.
+    window.width = 960;
+    window.height = 540;
+
+    let mut config = HostConfig::new(kind, window).with_arena_bytes(1 << 20);
+    let max_frames = match frames {
+        Some(count) => Some(count),
+        None if kind == Kind::Headless => Some(3),
+        None => None,
+    };
+    if let Some(count) = max_frames {
+        config = config.with_max_frames(count);
+    }
 
     let mut host = Host::new(config)?;
     let mut app = SandboxApp::default();
@@ -87,7 +100,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let renderers: Vec<&str> = info.renderers.iter().map(|r| r.id()).collect();
         println!("  backend {} -> renderers {renderers:?}", info.kind);
     }
-    println!("active renderer: {}", host.renderer());
+    let supported: Vec<&str> = host
+        .supported_renderers()
+        .iter()
+        .map(|renderer| renderer.id())
+        .collect();
+    println!(
+        "active renderer: {} (supported: {supported:?})",
+        host.renderer()
+    );
 
     while host.running() {
         host.step(&mut app, 1.0 / 60.0)?;

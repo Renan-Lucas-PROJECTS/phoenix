@@ -32,6 +32,10 @@
       `rust-toolchain.toml`, CI running the same tasks, Miri on the core
 - [x] Documentation in English with architecture, lineage, porting, safety and
       roadmap guides
+- [x] `backends/wgpu` for PC: SDL3 window/input + wgpu 31 renderer
+      (`Vulkan`, `WgpuGl`, plus `Dx12` on Windows and `Metal` on macOS),
+      runtime `set_renderer`, `WgpuOffscreen` RGBA8 readback, offscreen tests,
+      `wgpu` features in registry, host, umbrella and sandbox
 
 ## Phase 1 — Shell × Renderer + real PC backends (next)
 
@@ -45,19 +49,19 @@
       `phoenix` and `sandbox`; keep `set_renderer` switching at runtime
 - [ ] Port the F1 dev menu from `vigia/debug` to `crates/phoenix-debug`
 - [ ] Port `examples/frame.rs` and `examples/parallel.rs`
-- [ ] CI job with SDL3 installed (or SDL dummy video driver) + offscreen
-      golden-frame tests for renderers
+- [ ] CI job with SDL dummy video driver + windowed smoke test for SDL3/wgpu
+- [ ] wgpu backend polish: `Effect` shaders (GLSL→WGSL/naga or WGSL effects),
+      SDL3 audio output, SDL3 gamepads and text input coverage
 - [ ] Port `vigia/backends/sdl2` as `backends/sdl2`
-- [ ] Port `vigia/backends/wgpu` (window + offscreen) as a composable wgpu
-      renderer with `Vulkan`, `Dx12`, `Metal`, `WgpuGl`, `WebGpu`
+- [ ] WebGPU (`WebGpu` renderer) on wasm/web targets
 
 ## Phase 2 — Complete audio and input
 
 - [ ] Real `AudioFactory` in the SDL3 backend (and ALSA/`cpal` alternative)
 - [ ] Gamepads, relative mouse, custom cursor and input stamps in host/backends
 - [ ] Fullscreen and vsync in the host
-- [ ] Runtime renderer switching in real backends (SDL3 OpenGL ↔ software;
-      wgpu Vulkan ↔ D3D12 ↔ Metal ↔ WebGPU)
+- [ ] Windowed integration tests for runtime renderer switching in real
+      backends (SDL3 OpenGL ↔ software; wgpu Vulkan ↔ GL/D3D12/Metal)
 - [ ] Fixed-timestep simulation scheduler with interpolated rendering on top
       of `Host`, plus a frame task graph (update / record / present phases)
 - [ ] Frame-phase profiling hooks to verify core utilization per executor

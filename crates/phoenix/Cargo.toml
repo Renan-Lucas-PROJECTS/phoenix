@@ -21,6 +21,7 @@ simd = ["phoenix-core/simd", "phoenix-kernels/std"]
 parallel = ["phoenix-core/parallel", "phoenix-host/parallel"]
 headless = ["phoenix-host/headless"]
 fb = ["phoenix-host/fb"]
+wgpu = ["phoenix-host/wgpu"]
 
 [dependencies]
 phoenix-core = { workspace = true, default-features = false }

@@ -23,6 +23,7 @@ Tasks:
   ffi-smoke     Build libphoenix_ffi, compile examples/c/smoke.c and run it
   sandbox       Run phoenix-sandbox (extra args are forwarded, e.g. `cargo xtask sandbox fb`)
   sandbox-fb    Run phoenix-sandbox with the Linux framebuffer feature
+  sandbox-wgpu  Run phoenix-sandbox with the wgpu backend (optional args: frame count)
   build         Build the whole workspace in release mode
   check         fmt-check + lint + test + core
   ci            check + freestanding + ffi-smoke
@@ -43,8 +44,9 @@ fn main() {
         "core" => core(&root),
         "freestanding" => freestanding(&root),
         "ffi-smoke" => ffi_smoke(&root),
-        "sandbox" => sandbox(&root, &rest, false),
-        "sandbox-fb" => sandbox(&root, &rest, true),
+        "sandbox" => sandbox(&root, &rest, None),
+        "sandbox-fb" => sandbox(&root, &rest, Some("fb")),
+        "sandbox-wgpu" => sandbox(&root, &rest, Some("wgpu")),
         "build" => cargo(&root, &["build", "--workspace", "--release"]),
         "check" => check(&root),
         "ci" => ci(&root),
@@ -228,19 +230,20 @@ fn ffi_smoke(root: &Path) -> Result<(), String> {
     run(root, &binary.display().to_string(), &[])
 }
 
-fn sandbox(root: &Path, rest: &[String], fb: bool) -> Result<(), String> {
+fn sandbox(root: &Path, rest: &[String], backend: Option<&str>) -> Result<(), String> {
     let mut args: Vec<String> = vec![
         "run".to_owned(),
         "-p".to_owned(),
         "phoenix-sandbox".to_owned(),
     ];
-    if fb {
+    if let Some(feature) = backend {
         args.push("--features".to_owned());
-        args.push("fb".to_owned());
+        args.push(feature.to_owned());
     }
     args.push("--".to_owned());
-    if fb && rest.is_empty() {
-        args.push("fb".to_owned());
+    if let Some(backend) = backend {
+        args.push(backend.to_owned());
+        args.extend(rest.iter().cloned());
     } else {
         args.extend(rest.iter().cloned());
     }

@@ -12,6 +12,7 @@ publish.workspace = true
 default = ["headless"]
 headless = ["phoenix/headless"]
 fb = ["phoenix/fb"]
+wgpu = ["phoenix/wgpu"]
 
 [dependencies]
 phoenix = { workspace = true }

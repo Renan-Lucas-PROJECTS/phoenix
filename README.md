@@ -17,10 +17,12 @@ consoles**, in games as well as tools, dashboards, kiosks and utilities.
 | **Open boundaries** | A small host contract (`Video`/`Audio`), a compile-time backend registry and a stable C ABI for console or Android shells and other languages. |
 
 > **Status:** functional professional skeleton. The Vigia core has been ported
-> with its test suite, the host runs headless and Linux framebuffer, renderer
-> switching works end-to-end, the `phoenix` library crate builds apps, and the C
-> ABI has a real C smoke test. Windowed and console backends are on the
-> [roadmap](docs/ROADMAP.md).
+> with its test suite, the host runs headless and Linux framebuffer, and the
+> **wgpu backend for PC** is live: an SDL3 window with a wgpu 31 renderer
+> (Vulkan/D3D12/Metal/GL), runtime renderer switching and offscreen readback for
+> tests. The `phoenix` library crate builds apps and the C ABI has a real C
+> smoke test. OpenGL-specific SDL3 renderers, effects shaders, audio for the
+> wgpu backend and console backends are on the [roadmap](docs/ROADMAP.md).
 
 ## Architecture at a glance
 
@@ -33,7 +35,7 @@ consoles**, in games as well as tools, dashboards, kiosks and utilities.
    Host, App, arena      Video/Audio contract     available(), catalog(),
    renderer switching    Kind, Renderer           renderers(kind), open_video_with()
                               |                        |
-                       backends/*  (headless, fb; planned: sdl3, wgpu, android,
+                       backends/*  (headless, fb, wgpu; planned: sdl3, android,
                                     ps5, switch, xbox) — each with 1..N renderers
                               |
                        crates/phoenix-core   freestanding core: alloc, mem, math,
@@ -100,12 +102,18 @@ Cargo crate, `xtask`:
 ```sh
 cargo xtask help              # list every workspace task
 cargo xtask sandbox           # 3 headless frames + target/sandbox.ppm
+cargo xtask sandbox-wgpu      # real SDL3 window with wgpu (close to exit)
+cargo xtask sandbox-wgpu 60   # run exactly 60 frames and exit
 cargo xtask check             # fmt-check + lint + tests + core feature matrix
 cargo xtask ci                # check + freestanding core + C ABI smoke test
 cargo xtask ffi-smoke         # build libphoenix_ffi and run examples/c/smoke.c
 cargo xtask freestanding      # check the core on thumbv7em-none-eabi
 cargo xtask build             # release build of the workspace
 ```
+
+The wgpu backend builds SDL3 from source through `sdl3`'s `build-from-source`
+feature, so a clean build needs CMake, a C compiler and the usual Linux
+X11/Wayland development headers (or the equivalent Windows/macOS toolchain).
 
 Convenience aliases live in `.cargo/config.toml`: `cargo sandbox`,
 `cargo lint` and `cargo test-all`.
@@ -151,7 +159,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Features: `gfx`, `audio`, `math3d`, `scene3d`, `text`, `ui`, `light`,
 `simd` (default via umbrella), `parallel` (default via umbrella), `headless`
-(default via umbrella), `fb`. A tiny app can start with
+(default via umbrella), `fb`, `wgpu`. A tiny app can start with
 `default-features = false, features = ["gfx", "headless"]`.
 
 ## Backends and renderers
@@ -166,7 +174,7 @@ without reopening a window.
 | `Framebuffer` (`fb`) | Available now (Linux) | `Software` | — |
 | `Sdl3` | Roadmap | — | `OpenGl`, `Software` |
 | `Sdl2` | Roadmap | — | `Software` |
-| `Wgpu` | Roadmap | — | `Vulkan`, `Dx12`, `Metal`, `WgpuGl`, `WebGpu` |
+| `Wgpu` | Available now (PC) | `Vulkan`, `WgpuGl` (plus `Dx12` on Windows, `Metal` on macOS) | `WebGpu` (web targets) |
 | `Android` | Roadmap | — | `Vulkan`, `Gles` |
 | `Ps5` | Roadmap (NDA) | — | `Gnm` |
 | `Switch` | Roadmap (NDA) | — | `Nvn` |
@@ -211,7 +219,8 @@ phoenix-engine/
 │   └── phoenix-ffi/         stable C ABI (include/phoenix.h, cbindgen.toml)
 ├── backends/
 │   ├── headless/            in-memory software renderer + PPM capture (Software, Null)
-│   └── fb/                  Linux framebuffer /dev/fb0 (Software)
+│   ├── fb/                  Linux framebuffer /dev/fb0 (Software)
+│   └── wgpu/                SDL3 window/input + wgpu renderer (Vulkan/Dx12/Metal/GL) + offscreen
 ├── apps/
 │   └── sandbox/             reference app built only on the `phoenix` crate
 ├── examples/c/smoke.c       C ABI smoke test
@@ -234,7 +243,7 @@ Everything is driven by Cargo:
 | `cargo xtask core` | Core feature matrix and umbrella feature checks |
 | `cargo xtask freestanding` | `thumbv7em-none-eabi` check of the freestanding core |
 | `cargo xtask ffi-smoke` | Build `libphoenix_ffi`, compile and run the C smoke test |
-| `cargo xtask sandbox` / `sandbox-fb` | Run the reference app (headless or framebuffer) |
+| `cargo xtask sandbox` / `sandbox-fb` / `sandbox-wgpu` | Run the reference app (headless, framebuffer or wgpu window) |
 | `cargo xtask build` | Release build |
 | `cargo xtask check` / `ci` | Local gate; `ci` also runs freestanding and C smoke |
 
@@ -250,7 +259,8 @@ files to maintain.
 | `vigia-backends` | `phoenix-backends` | Ported, plus `catalog()`, `renderers(kind)`, `supports_renderer` |
 | `vigia-backend-headless` | `phoenix-backend-headless` | Ported; PNG replaced by dependency-free PPM; `Software` + `Null` renderers |
 | `vigia-backend-fb` | `phoenix-backend-fb` | Ported |
-| `platform/pc`, `sdl2`, `wgpu`, `debug` | — | On the roadmap, to be ported on top of `phoenix-host` |
+| `platform/pc`, `sdl2`, `debug` | — | On the roadmap, to be ported on top of `phoenix-host` |
+| `backends/wgpu` | `phoenix-backend-wgpu` | Available now for PC: SDL3 window/input + wgpu 31 (Vulkan/Dx12/Metal/GL), runtime renderer switching, offscreen readback; effects shaders and audio pending |
 | — | `phoenix` umbrella | New: one library for apps and games |
 | — | `phoenix-host` | New: portable frame loop, arena, `App`, renderer switching |
 | — | `phoenix-kernels` | New: audited native kernels (safe API, scalar reference, SIMD/asm islands) |
@@ -264,8 +274,9 @@ The full accounting — what was copied, adapted, added or deferred — is in
 - `unsafe_code` is denied workspace-wide. The only audited exceptions are
   `phoenix-core::alloc`/`mem`, `phoenix-kernels` (native SIMD kernels with
   scalar references and bit-exact tests), the Linux framebuffer backend
-  (ioctls/mmap) and the C ABI crate. `unsafe_op_in_unsafe_fn` is denied
-  everywhere.
+  (ioctls/mmap), the wgpu backend (a single raw-window-handle block for SDL3
+  surface creation, with drop order enforced by fields) and the C ABI crate.
+  `unsafe_op_in_unsafe_fn` is denied everywhere.
 - No global allocator, no `static mut`, no locks in the core; the optional
   `parallel` layer relies on `std::thread::scope` and disjoint slices.
 - Every exported C function validates pointers and catches panics, so unwinding

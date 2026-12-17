@@ -24,7 +24,7 @@ backend, an umbrella library crate and a stable C ABI.
 |   available(), catalog(), |   Config, Kind, Renderer                 |
 |   renderers(kind), ...    |                                          |
 +---------------------------+------------------------------------------+
-| backends/*: headless, fb, (planned: sdl3, sdl2, wgpu, android,       |
+| backends/*: headless, fb, wgpu, (planned: sdl3, sdl2, android,       |
 |             ps5, switch, xbox) — each with 1..N renderers            |
 +----------------------------------------------------------------------+
 | phoenix-core: no_std, no global allocator, no libm                   |
@@ -199,7 +199,7 @@ On the host side:
 | `Framebuffer` (`fb`) | `Software` | — |
 | `Sdl3` | — | `OpenGl`, `Software` |
 | `Sdl2` | — | `Software` |
-| `Wgpu` | — | `Vulkan`, `Dx12`, `Metal`, `WgpuGl`, `WebGpu` |
+| `Wgpu` | `Vulkan`, `WgpuGl` (+ `Dx12` on Windows, `Metal` on macOS) | `WebGpu` (web targets) |
 | `Android` | — | `Vulkan`, `Gles` |
 | `Ps5` | — | `Gnm` |
 | `Switch` | — | `Nvn` |
@@ -207,10 +207,19 @@ On the host side:
 
 In the headless backend, `Software` rasterizes with `gfx::soft::Target` and
 `Null` discards the frame (zeroed capture) — useful for logic/audio tests and
-benchmarks. The same pattern applies to SDL3 (OpenGL ↔ Software) and wgpu
-(Vulkan/D3D12/Metal/WebGPU) when ported: the backend owns the active renderer,
-`set_renderer` rebuilds only the graphics state, and the `Frame` stays
-unchanged.
+benchmarks. The same pattern applies to SDL3 (OpenGL ↔ Software) when ported:
+the backend owns the active renderer, `set_renderer` rebuilds only the graphics
+state, and the `Frame` stays unchanged.
+
+The **wgpu backend** (`backends/wgpu`) implements this for PC today: SDL3 owns
+the window and input polling, while wgpu 31 renders the `Frame` through
+`Vulkan`, `WgpuGl` (OpenGL/GLES), `Dx12` (Windows) or `Metal` (macOS). The
+active API can be switched at runtime with `set_renderer` (the window is kept).
+The same device code renders to offscreen textures (`WgpuOffscreen`) with RGBA8
+readback for deterministic tests and golden frames. Base shader, textures
+(`Rgba8Premul`/`A8`/`Indexed8` converted on upload), `Mix`/`Add`/`Sub` blends
+and scissor are implemented; `Effect` shaders and audio output are not yet and
+fail explicitly.
 
 ```rust
 use phoenix::backends;

@@ -19,6 +19,7 @@ phoenix-backends = { path = "crates/phoenix-backends", default-features = false 
 phoenix-host = { path = "crates/phoenix-host", default-features = false }
 phoenix-backend-headless = { path = "backends/headless" }
 phoenix-backend-fb = { path = "backends/fb" }
+phoenix-backend-wgpu = { path = "backends/wgpu" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

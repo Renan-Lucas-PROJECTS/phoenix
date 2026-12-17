@@ -12,6 +12,7 @@ publish.workspace = true
 default = ["headless", "parallel"]
 headless = ["phoenix-backends/headless"]
 fb = ["phoenix-backends/fb"]
+wgpu = ["phoenix-backends/wgpu"]
 parallel = ["phoenix-core/parallel"]
 
 [dependencies]

@@ -63,8 +63,8 @@ Adapted from `vigia/backends/api`:
 
 Adapted from `vigia/backends/registry`:
 
-- features `headless` (default) and `fb` (Linux) — `sdl3`, `sdl2` and `wgpu`
-  arrive when those backends are ported;
+- features `headless` (default), `fb` (Linux) and `wgpu` (PC, SDL3 + wgpu 31);
+  `sdl3` and `sdl2` arrive when those backends are ported;
 - `available()`, `is_available()`, `open_video()`, `open_video_with()`,
   `open_audio()` with the same conceptual signatures;
 - **new:** `renderers(kind)`, `supports_renderer(kind, renderer)` and
@@ -92,6 +92,30 @@ Adapted from `vigia/backends/headless`:
 
 Adapted from `vigia/backends/fb`: only imports were renamed. It still uses
 `libc` and local `unsafe` for `/dev/fb0` ioctls/mmap, as in Vigia.
+
+### wgpu backend → `backends/wgpu` (new implementation)
+
+Vigia shipped a wgpu backend; Phoenix writes a new crate,
+`phoenix-backend-wgpu`, around current `wgpu 31` and SDL3:
+
+- SDL3 (`sdl3` 0.23, built from source through CMake for portability) owns the
+  window, input polling (keyboard, mouse, wheel, text, close), fullscreen and
+  `vsync` preference; wgpu owns rendering;
+- renderers per OS: Linux/other `Vulkan`, `WgpuGl`; Windows `Dx12`, `Vulkan`,
+  `WgpuGl`; macOS `Metal`, `WgpuGl`. `set_renderer` rebuilds only the
+  device/surface on the existing window;
+- `GpuRenderer` renders the core `Frame` with premultiplied vertex colors,
+  textures (`Rgba8Premul`, `A8`, `Indexed8` converted to RGBA8 on upload),
+  `Mix`/`Add`/`Sub` blends and scissor rectangles; the swapchain prefers a
+  non-sRGB format so colors match the software renderer;
+- `WgpuOffscreen` renders the same frames to a texture and reads back RGBA8,
+  giving CI-friendly unit tests of shapes, blending and textures without a
+  window;
+- `Effect` shaders and audio output are not implemented yet and return explicit
+  errors/limitations;
+- one tiny audited `unsafe` block creates the surface from SDL3 raw window
+  handles; field declaration order guarantees the surface drops before the
+  window. The rest of the crate is safe Rust (`unsafe_code` allowed locally).
 
 ## What is new in Phoenix
 
@@ -207,10 +231,10 @@ that module and its API for compatibility, and adds a portable layer on top:
 | --- | --- |
 | `platform/pc` (SDL3 + OpenGL/software + audio + screenshot) | `backends/sdl3` |
 | `backends/sdl2` | `backends/sdl2` |
-| `backends/wgpu` (window + offscreen) | `backends/wgpu` (PC and Android/Vulkan) |
+| `backends/wgpu` (old wgpu/offscreen) | superseded by `phoenix-backend-wgpu` (wgpu 31 + SDL3); effects/audio still pending |
 | `debug` (F1 dev menu, `font8x8`) | `crates/phoenix-debug` |
 | `examples/frame.rs` and `examples/parallel.rs` | Phoenix `examples/` |
 | `docs/DEV_MENU.md`, `docs/PARALLEL.md` | Phoenix docs |
 
-Until those backends arrive, `phoenix-host` + `headless` + `fb` +
+Until those backends arrive, `phoenix-host` + `headless` + `fb` + `wgpu` +
 `phoenix-ffi` already let you build and test applications on the ported core.

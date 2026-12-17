@@ -12,11 +12,13 @@ publish.workspace = true
 default = ["headless"]
 headless = ["dep:phoenix-backend-headless"]
 fb = ["dep:phoenix-backend-fb"]
+wgpu = ["dep:phoenix-backend-wgpu"]
 
 [dependencies]
 phoenix-backend = { workspace = true }
 phoenix-backend-headless = { workspace = true, optional = true }
 phoenix-backend-fb = { workspace = true, optional = true }
+phoenix-backend-wgpu = { workspace = true, optional = true }
 
 [lints]
 workspace = true

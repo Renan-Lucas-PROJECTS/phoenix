@@ -16,6 +16,8 @@ pub fn available() -> &'static [Kind] {
         Kind::Framebuffer,
         #[cfg(feature = "headless")]
         Kind::Headless,
+        #[cfg(feature = "wgpu")]
+        Kind::Wgpu,
     ];
     ALL
 }
@@ -35,8 +37,23 @@ pub fn renderers(kind: Kind) -> &'static [Renderer] {
         Kind::Headless => phoenix_backend_headless::HeadlessVideo::SUPPORTED_RENDERERS,
         #[cfg(all(feature = "fb", target_os = "linux"))]
         Kind::Framebuffer => &[Renderer::Software],
+        #[cfg(feature = "wgpu")]
+        Kind::Wgpu => phoenix_backend_wgpu::SUPPORTED_RENDERERS,
         #[allow(unreachable_patterns)]
         _ => &[],
+    }
+}
+
+/// Default renderer used by [`open_video`] for a compiled backend.
+pub fn default_renderer(kind: Kind) -> Renderer {
+    match kind {
+        #[cfg(feature = "wgpu")]
+        Kind::Wgpu => phoenix_backend_wgpu::default_renderer(),
+        other => other
+            .renderers()
+            .first()
+            .copied()
+            .unwrap_or(Renderer::Software),
     }
 }
 
@@ -64,11 +81,7 @@ pub fn catalog() -> Vec<BackendInfo> {
 }
 
 pub fn open_video(kind: Kind, cfg: &Config) -> Result<Box<dyn Video>, String> {
-    let renderer = kind
-        .renderers()
-        .first()
-        .copied()
-        .unwrap_or(Renderer::Software);
+    let renderer = default_renderer(kind);
     open_video_with(kind, renderer, cfg)
 }
 
@@ -96,6 +109,10 @@ pub fn open_video_with(
         Kind::Headless => Ok(Box::new(
             phoenix_backend_headless::HeadlessVideo::open_with(cfg, renderer)?,
         )),
+        #[cfg(feature = "wgpu")]
+        Kind::Wgpu => Ok(Box::new(phoenix_backend_wgpu::WgpuVideo::open_with(
+            cfg, renderer,
+        )?)),
         #[allow(unreachable_patterns)]
         other => {
             let _ = (renderer, cfg);
@@ -113,6 +130,11 @@ pub fn open_audio(kind: Kind, rate: u32, mix: MixFn) -> Result<Box<dyn Audio>, S
         Kind::Headless => phoenix_backend_headless::HeadlessAudioFactory::open(rate, mix),
         #[cfg(all(feature = "fb", target_os = "linux"))]
         Kind::Framebuffer => phoenix_backend_fb::FbAudioFactory::open(rate, mix),
+        #[cfg(feature = "wgpu")]
+        Kind::Wgpu => {
+            let _ = (rate, mix);
+            Err("audio output is not implemented for the wgpu backend yet".to_owned())
+        }
         #[allow(unreachable_patterns)]
         other => {
             let _ = (rate, mix);
@@ -179,6 +201,27 @@ mod tests {
 
         let audio = open_audio(Kind::Headless, 48_000, Box::new(|out| out.fill(0))).expect("audio");
         assert!(audio.latency() > 0.0);
+    }
+
+    #[cfg(feature = "wgpu")]
+    #[test]
+    fn wgpu_backend_is_cataloged_with_native_renderers() {
+        assert!(is_available(Kind::Wgpu));
+        let wgpu_renderers = renderers(Kind::Wgpu);
+        assert!(!wgpu_renderers.is_empty());
+        assert!(wgpu_renderers.contains(&default_renderer(Kind::Wgpu)));
+        assert!(!supports_renderer(Kind::Wgpu, Renderer::Software));
+        let catalog = catalog();
+        assert!(catalog.iter().any(|info| info.kind == Kind::Wgpu));
+
+        let config = Config::new("test", (8.0, 8.0));
+        let error = open_video_with(Kind::Wgpu, Renderer::Gnm, &config)
+            .err()
+            .expect("gnm is not a wgpu renderer");
+        assert!(
+            error.contains("does not support renderer"),
+            "unexpected: {error}"
+        );
     }
 
     #[cfg(feature = "headless")]
