@@ -25,7 +25,7 @@ and executors differ.
 | Headless / CI | 1 | in-memory | Software, Null | `ThreadExecutor` or `SerialExecutor` | Deterministic captures, PPM output |
 | Linux framebuffer | 1 | `/dev/fb0` | Software | `SerialExecutor` or Rayon | No window system; input via evdev later |
 | **PS3** (Cell BE) | 2 | PSL1GHT or official SDK shell (C/C++) | RSX GPU (RSXGL/PSGL or custom), Software fallback | Cell executor: PPE threads + SPE kernels via DMA/C ABI | **Big-endian**, PPE + 6 usable SPEs with 256 KiB local store each, 256 MiB XDR + 256 MiB GDDR3, explicit DMA |
-| **PS2** (EE + GS) | 2 | ps2sdk / official SDK shell (C/C++) | GS (VU1 + DMA), Software fallback | `SerialExecutor` + VU0/VU1/DMA offload in shell | **Single EE core** (MIPS R5900), VU0/VU1 vector units, 32 MiB RDRAM, **little-endian**, 16-byte DMA alignment, no shader model |
+| **PS2** (EE + GS) | 2 | ps2sdk / official SDK shell (C/C++) | `phoenix-gs` (GS packets + VU1 microcode + DMA; see [`PS2_GS_DRIVER.md`](PS2_GS_DRIVER.md)), Software fallback | `SerialExecutor` + VU0/VU1/DMA offload in shell | **Single EE core** (MIPS R5900), VU0/VU1 vector units, 32 MiB RDRAM, **little-endian**, 16-byte DMA alignment, no shader model |
 | PS5 | 2 | Official SDK shell (C/C++, NDA) | GNM / GNMX | SDK thread/job pool | NDA toolchain, certification |
 | Switch | 2 | Official SDK shell (C/C++, NDA) | NVN | SDK threads | NDA toolchain, memory budget |
 | Xbox | 2 | GDK / UWP shell (C/C++) | D3D12 | SDK thread pool | Certification |
@@ -62,6 +62,11 @@ serial executor plus hardware offload.
    (`staticlib`), call `phx_host_*`, receive `update`/`draw` callbacks and
    either draw through `phx_draw_*` or implement `VideoDriver`/renderer over
    `Frame` directly.
+8. **Native code lives in audited kernel islands.** SIMD, assembly and console
+   microcode sit behind safe kernel signatures with scalar references and
+   bit-exact tests (ADR 0003); portable crates never contain inline assembly or
+   raw hardware access. PS2/PS3/PSP microcode blobs are built by the platform
+   toolchain and loaded through validated wrappers.
 
 ## Why this is stronger than Vigia for retro consoles
 

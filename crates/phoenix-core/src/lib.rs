@@ -45,3 +45,8 @@ pub mod scene3d;
 pub mod text;
 #[cfg(feature = "ui")]
 pub mod ui;
+
+/// Audited native kernels (SIMD/asm islands with safe signatures), re-exported
+/// when the `simd` feature is enabled.
+#[cfg(feature = "simd")]
+pub use phoenix_kernels as kernels;

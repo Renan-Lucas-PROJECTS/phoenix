@@ -51,8 +51,12 @@ backend, an umbrella library crate and a stable C ABI.
 - `phoenix` is the umbrella library: it re-exports the core, the host, the
   contract and the registry, forwarding features (`gfx`, `audio`, `ui`, ...,
   `headless`, `fb`). Rust applications should depend only on this crate.
+- `phoenix-kernels` is a dependency of `phoenix-core` only behind the `simd`
+  feature (re-exported as `phoenix_core::kernels`); it holds audited native
+  SIMD/asm/microcode kernels behind safe signatures and never depends on the
+  engine crates.
 - `phoenix-ffi` sits at the top and is the only crate allowed to use `unsafe`
-  outside `alloc`/`mem`/`fb`.
+  outside `alloc`/`mem`/`fb`/`phoenix-kernels`.
 
 ## Frame contract (inherited from Vigia)
 
@@ -71,6 +75,29 @@ audio::Mixer::mix(&mut out) <- device callback (dyn Audio)
   any `VideoDriver` (OpenGL/GLES, Vulkan, D3D12, Metal, GNM, NVN, software).
 - `Effect` is a small per-pixel program supplied twice: GLSL for GPUs and a
   Rust function for the software renderer.
+
+## Native kernels and unsafe islands
+
+Portable code never embeds target-specific assembly, intrinsics or raw
+hardware access. Hot operations are **kernels** with:
+
+1. a safe public API (slices/values in and out, no `unsafe` in signatures);
+2. a scalar reference implementation that is the specification and the
+   fallback on every target;
+3. an audited native body (SIMD intrinsics today; VU/SPE/VFPU microcode and
+   assembly in console kernel crates) with `// SAFETY:` on every block;
+4. bit-exact conformance tests against the scalar reference for lengths,
+   alignments and edge cases.
+
+Backends are explicit: `fill_u32_with(dst, value, FillBackend)` returns the
+backend that actually ran, and unavailable kernels fall back to `Scalar`.
+`phoenix-kernels` is the first kernel crate (`Scalar`, `Sse2`, `Avx2`, `Neon`);
+`soft::Target::clear` calls `fill_u32` when the core `simd` feature is enabled.
+Microcode blobs for consoles are versioned data loaded through validated
+loaders, built by the platform toolchain outside the public workspace. See
+[ADR 0003](adr/0003-native-kernels-and-unsafe-islands.md) and
+[`PS2_GS_DRIVER.md`](PS2_GS_DRIVER.md) for a complete console driver design
+that uses the same boundary.
 
 ## Portable execution model
 

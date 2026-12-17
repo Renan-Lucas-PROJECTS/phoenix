@@ -116,6 +116,23 @@ reusable layer:
   `max_frames`; `FrameCtx` exposes `input`, `previous`, `delta_seconds`,
   `elapsed_seconds` and `frame`.
 
+### Native kernels (new)
+
+Vigia keeps `unsafe` only in `alloc`/`mem` and has no native code layer.
+Phoenix adds `phoenix-kernels` and the `simd` core feature:
+
+- safe public API + scalar reference + audited native body + bit-exact tests
+  for every kernel (ADR 0003);
+- `fill_u32` / `fill_u32_with` / `best_fill_backend` with `Scalar`, `Sse2`,
+  `Avx2` and `Neon` backends; runtime AVX2 detection on hosted x86_64, compile
+  time selection in `no_std`, scalar fallback elsewhere;
+- `soft::Target::clear` uses the kernel when `simd` is enabled; the freestanding
+  ARM check also verifies `--features "gfx simd"` builds with the scalar path;
+- `docs/PS2_GS_DRIVER.md` specifies the first console driver built on the same
+  model: safe GS packet encoder/decoder, explicit 4 MiB VRAM allocator,
+  double-buffered DMA chains, VU1 microcode blob and benchmarks against
+  GSkit-style drivers.
+
 ### Portable execution model (new)
 
 Vigia's `parallel` module spawns scoped `std` threads per call. Phoenix keeps

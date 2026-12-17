@@ -19,6 +19,8 @@ scene3d = ["gfx", "math3d"]
 text = ["gfx"]
 ui = ["text", "gfx"]
 light = ["scene3d"]
+# Opt-in audited native SIMD/asm kernels (scalar fallback is always available).
+simd = ["dep:phoenix-kernels"]
 # Host-only: use `std` on targets that have it. `parallel` adds a persistent
 # Rayon-backed executor and the threaded software renderer helpers.
 std = []
@@ -26,6 +28,7 @@ parallel = ["std", "dep:rayon"]
 
 [dependencies]
 rayon = { version = "1", optional = true }
+phoenix-kernels = { workspace = true, optional = true }
 
 [lints]
 workspace = true

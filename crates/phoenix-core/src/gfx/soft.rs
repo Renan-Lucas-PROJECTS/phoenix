@@ -51,7 +51,11 @@ impl<'p> Target<'p> {
 
     pub fn clear(&mut self, c: Color) {
         let v = pack(c.r, c.g, c.b);
-        self.px[..self.w * self.h].fill(v);
+        let pixels = &mut self.px[..self.w * self.h];
+        #[cfg(feature = "simd")]
+        phoenix_kernels::fill_u32(pixels, v);
+        #[cfg(not(feature = "simd"))]
+        pixels.fill(v);
     }
 
     pub fn pixel(&self, x: usize, y: usize) -> u32 {

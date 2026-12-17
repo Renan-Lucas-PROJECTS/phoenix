@@ -10,6 +10,8 @@ exceptions are now explicit per crate.
     (`FixedVec`/`FixedStr` using `MaybeUninit` so large arrays are not zeroed
     on memory-constrained targets);
   - `phoenix-backend-fb` (`/dev/fb0` ioctls/mmap, local crate `allow`);
+  - `phoenix-kernels` (audited native SIMD kernels; each has a safe public
+    API, a scalar reference and bit-exact conformance tests);
   - `phoenix-ffi` (C boundary: pointers, callbacks and the `DrawList` cast).
 - `unsafe_op_in_unsafe_fn` is **denied** everywhere: inside an `unsafe fn`,
   every dangerous operation needs its own `unsafe` block with a `// SAFETY:`
@@ -60,6 +62,23 @@ exceptions are now explicit per crate.
   (path).
 - Negative, NaN or infinite `delta_seconds` is rejected with
   `PHX_ERR_INVALID_ARGUMENT`.
+
+## Native kernel invariants (`phoenix-kernels`)
+
+- Every kernel exposes a safe public function; callers never write `unsafe` or
+  pick raw pointer paths.
+- A scalar reference implementation defines the expected result and is used
+  whenever a requested native backend is unavailable (the returned
+  `FillBackend` reports what actually ran).
+- Native bodies are tiny modules with `// SAFETY:` on each block. x86_64 SSE2
+  is baseline, AVX2 is only entered after runtime detection (`std` feature) or
+  compile-time `target_feature`, AArch64 NEON is mandatory.
+- SIMD kernels use unaligned stores for 4/8 `u32` lanes and scalar tails; the
+  loops bound every write to `i < dst.len()`, which the bit-exact tests check
+  across lengths 0..=70 and offsets 0..4 for every backend.
+- Console assembly/microcode follows the same contract: validated blobs,
+  safe wrapper, scalar-vs-native conformance scenes, and the same audited
+  island lints; inline `asm!` is forbidden in portable crates.
 
 ## `fb` backend invariants
 

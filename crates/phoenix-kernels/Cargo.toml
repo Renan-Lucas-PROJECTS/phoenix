@@ -1,0 +1,23 @@
+[package]
+name = "phoenix-kernels"
+description = "Phoenix audited native kernels: safe signatures, scalar references and SIMD/asm islands"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[features]
+# `std` enables runtime CPU feature detection (x86_64 AVX2). Without it the
+# crate is no_std and uses compile-time target features / the scalar reference.
+default = []
+std = []
+
+# This crate is the audited native-kernel island of the workspace; it does not
+# inherit the workspace `unsafe_code = deny`.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

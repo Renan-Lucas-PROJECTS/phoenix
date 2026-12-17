@@ -16,9 +16,15 @@
 - [x] Portable execution model: `jobs::Executor`, `SerialExecutor`,
       `parallel::ThreadExecutor` (persistent Rayon pool), `Host<E>` executor
       injection, `soft::Target::render_with` deterministic bands
-- [x] ADRs 0001 (shell/renderer separation) and 0002 (portable execution
-      model), plus `docs/TARGETS.md` with PC/Android/PS2/PS3/console
-      constraints
+- [x] ADRs 0001 (shell/renderer separation), 0002 (portable execution
+      model) and 0003 (native kernels/unsafe islands), plus `docs/TARGETS.md`
+      with PC/Android/PS2/PS3/console constraints
+- [x] `phoenix-kernels`: safe signatures, scalar references, audited SIMD
+      backends (`Scalar`, `Sse2`, `Avx2`, `Neon`), bit-exact tests; `simd`
+      feature wired into `soft::Target::clear`
+- [x] PS2 GS driver design (`docs/PS2_GS_DRIVER.md`): safe GS packet
+      encoder, VRAM allocator, async DMA chains, VU1 microcode blob, measurable
+      benchmarks against GSkit-style drivers
 - [x] Umbrella library `phoenix` (rlib) as the single dependency for apps/games
 - [x] `phoenix-ffi`: `phx_*` C ABI, `include/phoenix.h`, C smoke test
 - [x] `apps/sandbox` built only on the `phoenix` crate
@@ -66,8 +72,9 @@
 
 ## Phase 4 — Consoles and retro targets
 
-- [ ] **PS2** (EE + GS): `no_std` core as `staticlib`, ps2sdk/SDK shell with
-      GS renderer (VU1/DMA) and `SerialExecutor` + VU offload kernels
+- [ ] **PS2** (EE + GS): `no_std` core as `staticlib`, ps2sdk/SDK shell,
+      `phoenix-gs` renderer (host-tested GS packet encoder → VRAM allocator →
+      async DMA chains → VU1 microcode), `SerialExecutor` + VU offload kernels
 - [ ] **PS3** (Cell BE + RSX): big-endian `no_std` core, PSL1GHT/SDK shell
       with RSX renderer and a Cell `Executor` (PPE threads + SPE kernels via
       DMA/C ABI)
@@ -84,6 +91,8 @@
 
 ## Phase 5 — Tools and production
 
+- [ ] More native kernels behind `phoenix-kernels` (premultiplied-alpha tile
+      blend, audio mix/resample, texture swizzle/upload) with benchmarks
 - [ ] Asset pipeline (baking textures/fonts/sounds into `Rgba8Premul`/`A8`/
       `Indexed8` and `Sound`)
 - [ ] Editor/tools on top of `phoenix-host` and the C ABI

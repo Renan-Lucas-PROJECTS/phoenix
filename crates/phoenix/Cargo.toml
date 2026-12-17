@@ -9,7 +9,7 @@ authors.workspace = true
 publish.workspace = true
 
 [features]
-default = ["gfx", "audio", "math3d", "scene3d", "text", "ui", "light", "parallel", "headless"]
+default = ["gfx", "audio", "math3d", "scene3d", "text", "ui", "light", "simd", "parallel", "headless"]
 gfx = ["phoenix-core/gfx"]
 audio = ["phoenix-core/audio"]
 math3d = ["phoenix-core/math3d"]
@@ -17,12 +17,14 @@ scene3d = ["phoenix-core/scene3d"]
 text = ["phoenix-core/text"]
 ui = ["phoenix-core/ui"]
 light = ["phoenix-core/light"]
+simd = ["phoenix-core/simd", "phoenix-kernels/std"]
 parallel = ["phoenix-core/parallel", "phoenix-host/parallel"]
 headless = ["phoenix-host/headless"]
 fb = ["phoenix-host/fb"]
 
 [dependencies]
 phoenix-core = { workspace = true, default-features = false }
+phoenix-kernels = { workspace = true }
 phoenix-backend = { workspace = true }
 phoenix-backends = { workspace = true }
 phoenix-host = { workspace = true, default-features = false }

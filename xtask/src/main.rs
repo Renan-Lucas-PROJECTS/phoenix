@@ -185,6 +185,20 @@ fn freestanding(root: &Path) -> Result<(), String> {
             "--target",
             target,
         ],
+    )?;
+    // Native kernels must also build for bare-metal targets (scalar fallback).
+    cargo(
+        root,
+        &[
+            "check",
+            "-p",
+            "phoenix-core",
+            "--no-default-features",
+            "--features",
+            "gfx simd",
+            "--target",
+            target,
+        ],
     )
 }
 

@@ -13,6 +13,7 @@ consoles**, in games as well as tools, dashboards, kiosks and utilities.
 | **One core** | `phoenix-core` is `no_std`, has no global allocator, no libm and denies `unsafe` outside two audited modules. |
 | **One library** | Rust apps and games depend only on the `phoenix` umbrella crate and implement `App`. |
 | **Many backends, many renderers** | A backend is a crate; each backend can expose several renderers and switch between them at runtime. |
+| **Explicit native kernels** | SIMD, assembly and console microcode live in isolated audited islands behind safe signatures, each with a scalar reference and bit-exact tests. |
 | **Open boundaries** | A small host contract (`Video`/`Audio`), a compile-time backend registry and a stable C ABI for console or Android shells and other languages. |
 
 > **Status:** functional professional skeleton. The Vigia core has been ported
@@ -77,6 +78,19 @@ effects, &executor)` already renders horizontal bands through this path. See
 [`docs/TARGETS.md`](docs/TARGETS.md) for the PS2/PS3 and console constraints
 (big-endian PS3, little-endian PS2, DMA alignment, Cell PPE/SPE).
 
+### Native kernels, safe by construction
+
+Portable code never invokes assembly or intrinsics directly. Hot operations are
+kernels with a **safe public API**, a **scalar reference implementation**, an
+**audited native body** and **bit-exact conformance tests**. `phoenix-kernels`
+starts this layer with `fill_u32` (backend `Scalar`, `Sse2`, `Avx2`, `Neon`;
+runtime AVX2 detection on hosted x86_64, compile-time selection in `no_std`,
+scalar fallback everywhere) and is wired into the software renderer's
+`Target::clear` through the core `simd` feature. Console microcode/asm (VU on
+PS2, SPE on PS3, VFPU on PSP) follows the same contract; see
+[ADR 0003](docs/adr/0003-native-kernels-and-unsafe-islands.md) and the
+[PS2 GS driver design](docs/PS2_GS_DRIVER.md).
+
 ## Quick start
 
 The repository uses a pinned toolchain with `rustfmt`, `clippy` and the
@@ -136,7 +150,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 (`phoenix::backend`) and the registry (`phoenix::backends`).
 
 Features: `gfx`, `audio`, `math3d`, `scene3d`, `text`, `ui`, `light`,
-`parallel` (default), `headless` (default), `fb`. A tiny app can start with
+`simd` (default via umbrella), `parallel` (default via umbrella), `headless`
+(default via umbrella), `fb`. A tiny app can start with
 `default-features = false, features = ["gfx", "headless"]`.
 
 ## Backends and renderers
@@ -189,6 +204,7 @@ phoenix-engine/
 ├── crates/
 │   ├── phoenix/             umbrella library for apps and games
 │   ├── phoenix-core/        freestanding core (no_std, no global allocator)
+│   ├── phoenix-kernels/     audited native kernels (scalar + SIMD/asm islands)
 │   ├── phoenix-backend/     host contract: Video, Audio, AudioFactory, Kind, Renderer
 │   ├── phoenix-backends/    feature-gated backend registry and renderer catalog
 │   ├── phoenix-host/        Host, App, FrameCtx, per-frame arena, renderer switching
@@ -200,7 +216,7 @@ phoenix-engine/
 │   └── sandbox/             reference app built only on the `phoenix` crate
 ├── examples/c/smoke.c       C ABI smoke test
 ├── xtask/                   workspace automation (`cargo xtask ...`)
-├── docs/                    architecture, targets, lineage, porting, safety, roadmap, adr/
+├── docs/                    architecture, targets, PS2 GS driver, lineage, porting, safety, roadmap, adr/
 ├── .cargo/config.toml       Cargo aliases
 ├── .github/workflows/ci.yml CI running the same xtask tasks
 └── Cargo.toml               workspace manifest
@@ -237,6 +253,7 @@ files to maintain.
 | `platform/pc`, `sdl2`, `wgpu`, `debug` | — | On the roadmap, to be ported on top of `phoenix-host` |
 | — | `phoenix` umbrella | New: one library for apps and games |
 | — | `phoenix-host` | New: portable frame loop, arena, `App`, renderer switching |
+| — | `phoenix-kernels` | New: audited native kernels (safe API, scalar reference, SIMD/asm islands) |
 | — | `phoenix-ffi` | New: C ABI for platform shells and other languages |
 
 The full accounting — what was copied, adapted, added or deferred — is in
@@ -245,8 +262,10 @@ The full accounting — what was copied, adapted, added or deferred — is in
 ## Safety and portability
 
 - `unsafe_code` is denied workspace-wide. The only audited exceptions are
-  `phoenix-core::alloc`/`mem`, the Linux framebuffer backend (ioctls/mmap) and
-  the C ABI crate. `unsafe_op_in_unsafe_fn` is denied everywhere.
+  `phoenix-core::alloc`/`mem`, `phoenix-kernels` (native SIMD kernels with
+  scalar references and bit-exact tests), the Linux framebuffer backend
+  (ioctls/mmap) and the C ABI crate. `unsafe_op_in_unsafe_fn` is denied
+  everywhere.
 - No global allocator, no `static mut`, no locks in the core; the optional
   `parallel` layer relies on `std::thread::scope` and disjoint slices.
 - Every exported C function validates pointers and catches panics, so unwinding
@@ -263,6 +282,8 @@ See [`docs/SAFETY.md`](docs/SAFETY.md) and [`docs/PORTING.md`](docs/PORTING.md).
 - [`docs/TARGETS.md`](docs/TARGETS.md) — target tiers, PS2/PS3 (Cell)/PSP/console constraints and portability rules.
 - [`docs/adr/0001-shell-renderer-separation.md`](docs/adr/0001-shell-renderer-separation.md) — why shells and renderers are separate axes.
 - [`docs/adr/0002-portable-execution-model.md`](docs/adr/0002-portable-execution-model.md) — the `Executor` contract, deterministic chunking and heterogeneous cores.
+- [`docs/adr/0003-native-kernels-and-unsafe-islands.md`](docs/adr/0003-native-kernels-and-unsafe-islands.md) — safe APIs, scalar references and audited SIMD/asm/microcode islands.
+- [`docs/PS2_GS_DRIVER.md`](docs/PS2_GS_DRIVER.md) — design of the PS2 GS driver (`phoenix-gs`): packet builder, VRAM, DMA chains, VU1 microcode and measurable goals.
 - [`docs/VIGIA_LINEAGE.md`](docs/VIGIA_LINEAGE.md) — exact map from Vigia to Phoenix.
 - [`docs/PORTING.md`](docs/PORTING.md) — how to port Phoenix to a new target.
 - [`docs/SAFETY.md`](docs/SAFETY.md) — safety rules, invariants and verification.

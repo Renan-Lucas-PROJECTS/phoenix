@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 phoenix = { path = "crates/phoenix" }
 phoenix-core = { path = "crates/phoenix-core", default-features = false }
+phoenix-kernels = { path = "crates/phoenix-kernels", default-features = false }
 phoenix-backend = { path = "crates/phoenix-backend" }
 phoenix-backends = { path = "crates/phoenix-backends", default-features = false }
 phoenix-host = { path = "crates/phoenix-host", default-features = false }

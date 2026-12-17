@@ -47,6 +47,7 @@ dependencies = [
  "phoenix-backends",
  "phoenix-core",
  "phoenix-host",
+ "phoenix-kernels",
 ]
 
 [[package]]
@@ -86,6 +87,7 @@ dependencies = [
 name = "phoenix-core"
 version = "0.1.0"
 dependencies = [
+ "phoenix-kernels",
  "rayon",
 ]
 
@@ -106,6 +108,10 @@ dependencies = [
  "phoenix-backends",
  "phoenix-core",
 ]
+
+[[package]]
+name = "phoenix-kernels"
+version = "0.1.0"
 
 [[package]]
 name = "phoenix-sandbox"
