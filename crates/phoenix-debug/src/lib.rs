@@ -55,8 +55,13 @@ pub struct Settings {
     pub vsync: bool,
 }
 
-const FONT_W: usize = 128;
-const FONT_H: usize = 48;
+/// Glyph cell in the atlas: an 8x8 glyph centered in a 16x16 cell, so
+/// bilinear filtering never samples a neighbouring glyph (no rectangular
+/// bleed around letters).
+const CELL: usize = 16;
+const PAD: usize = 4;
+const FONT_W: usize = 16 * CELL;
+const FONT_H: usize = 6 * CELL;
 const ROWS: usize = 6;
 
 /// 8x8 bitmap font atlas (ASCII 32..127), leaked: the texture is `'static`.
@@ -69,14 +74,14 @@ impl Font {
         let mut data = vec![0u8; FONT_W * FONT_H * 4];
         for code in 32u8..127 {
             let idx = (code - 32) as usize;
-            let (cx, cy) = ((idx % 16) * 8, (idx / 16) * 8);
+            let (cx, cy) = ((idx % 16) * CELL, (idx / 16) * CELL);
             let Some(glyph) = font8x8::BASIC_FONTS.get(code as char) else {
                 continue;
             };
             for (y, row) in glyph.iter().enumerate() {
                 for x in 0..8 {
                     if row & (1 << x) != 0 {
-                        let o = ((cy + y) * FONT_W + cx + x) * 4;
+                        let o = ((cy + PAD + y) * FONT_W + cx + PAD + x) * 4;
                         data[o..o + 4].copy_from_slice(&[255, 255, 255, 255]);
                     }
                 }
@@ -94,12 +99,12 @@ impl Font {
         for b in s.bytes() {
             let code = if (32..127).contains(&b) { b } else { b'?' };
             let idx = (code - 32) as usize;
-            let (cx, cy) = ((idx % 16) * 8, (idx / 16) * 8);
+            let (cx, cy) = ((idx % 16) * CELL, (idx / 16) * CELL);
             dl.image(
                 self.tex,
-                rect(cx as f32, cy as f32, 8.0, 8.0),
-                Xform::translation(v2(px, y)),
-                v2(8.0 * k, 8.0 * k),
+                rect(cx as f32, cy as f32, CELL as f32, CELL as f32),
+                Xform::translation(v2(px - PAD as f32 * k, y - PAD as f32 * k)),
+                v2(CELL as f32 * k, CELL as f32 * k),
                 color,
             );
             px += 8.0 * k;
