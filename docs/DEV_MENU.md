@@ -71,4 +71,5 @@ the game/host.
 
 - `apps/demo` (optional)
 - **Phoenix FNF** (`phoenix-fnf`), where F1 opens the overlay during gameplay
-  and menus, with stats, renderer (Vulkan ↔ WGPU-GL), fullscreen and vsync.
+  and menus, with stats, renderer (Vulkan ↔ WGPU-GL ↔ Software), fullscreen
+  and vsync.

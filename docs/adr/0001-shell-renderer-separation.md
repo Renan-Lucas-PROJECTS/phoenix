@@ -88,11 +88,11 @@ catalog and reported as not compiled until their crates land.
 
 - More crates and a compatibility matrix to maintain.
 - Shells that want to display software frames need a CPU presenter
-  (`present_pixels`); the SDL3 shell does not implement one yet.
+  (`present_pixels`); headless, framebuffer and SDL3 implement it today.
 
 ## Follow-ups
 
-- SDL3 software/OpenGL renderers and `present_pixels` in the SDL3 shell.
+- Native `renderers/opengl` (OpenGL 3.3/GLES) and SDL3 gamepad coverage.
 - `Win32`/`X11`/`Wayland` shells and a native OpenGL/GLES renderer.
 - Android shell + Vulkan/GLES renderer; console shells (PS2 GS, PS3 RSX,
   PS5 GNM, Switch NVN, Xbox D3D12) behind the same traits and the C ABI.

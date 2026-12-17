@@ -7,6 +7,7 @@
 //! ```text
 //! cargo run -p phoenix-demo --features fb -- fb
 //! cargo run -p phoenix-demo --features wgpu -- sdl3 60
+//! cargo run -p phoenix-demo --features wgpu -- sdl3 60 software
 //! ```
 
 use std::io::Write;
@@ -71,6 +72,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| "headless".to_owned())
         .parse()?;
     let frames: Option<u64> = args.next().and_then(|value| value.parse().ok());
+    let renderer: Option<Renderer> = args
+        .next()
+        .map(|value| value.parse())
+        .transpose()
+        .map_err(|error| format!("renderer: {error}"))?;
 
     let mut window = WindowConfig::new("Phoenix Demo", (320.0, 180.0));
     // Windowed backends scale the 320x180 logical canvas to a 3x window.
@@ -78,6 +84,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     window.height = 540;
 
     let mut config = HostConfig::new(shell_kind, window).with_arena_bytes(1 << 20);
+    if let Some(renderer) = renderer {
+        config = config.with_renderer(renderer);
+    }
     let max_frames = match frames {
         Some(count) => Some(count),
         None if shell_kind == ShellKind::Headless => Some(3),

@@ -18,12 +18,13 @@ consoles**, in games as well as tools, dashboards, kiosks and utilities.
 
 > **Status:** functional professional skeleton. The Vigia core has been ported
 > with its test suite, the host runs headless and Linux framebuffer, and the
-> **wgpu backend for PC** is live: an SDL3 window, input and audio with a
-> wgpu 31 renderer (Vulkan/D3D12/Metal/GL), runtime renderer/vsync switching
-> and offscreen readback for tests. The `phoenix` library crate builds apps,
-> `phoenix-debug` provides the F1 dev overlay, and the C ABI has a real C
-> smoke test. OpenGL-specific SDL3 renderers, effects shaders and console
-> backends are on the [roadmap](docs/ROADMAP.md).
+> **PC path** is live: an SDL3 shell (window, input, fullscreen, audio and CPU
+> presenter) with either a wgpu 31 renderer (Vulkan/D3D12/Metal/GL, including
+> `Effect` shaders via naga) or the CPU software renderer, runtime renderer/vsync
+> switching and offscreen readback for tests. The `phoenix` library crate
+> builds apps, `phoenix-debug` provides the F1 dev overlay, and the C ABI has a
+> real C smoke test. Native OpenGL SDL3 renderers and console backends are on
+> the [roadmap](docs/ROADMAP.md).
 
 ## Architecture at a glance
 
@@ -185,7 +186,7 @@ reopening the window.
 | --- | --- | --- | --- |
 | `Headless` | Available | `Software`, `Null` | — |
 | `Framebuffer` (`fb`) | Available (Linux) | `Software` | — |
-| `Sdl3` | Available (PC) | `Vulkan`, `WgpuGl` (+ `Dx12` Windows, `Metal` macOS) via wgpu renderer | native `OpenGl`/`Software` presenter |
+| `Sdl3` | Available (PC) | `Vulkan`, `WgpuGl` (+ `Dx12` Windows, `Metal` macOS) via wgpu renderer; `Software` via CPU presenter | native `OpenGl` renderer |
 | `Sdl2` | Roadmap | — | `OpenGl`, `Software` |
 | `Win32` / `X11` / `Wayland` | Roadmap | — | `Vulkan`, `OpenGl`, `Gles`/`WgpuGl`, `Software` |
 | `Android` | Roadmap | — | `Vulkan`, `Gles` |
@@ -221,8 +222,52 @@ let _ = host.shell().title();
 With the `Headless` shell, `Software` rasterizes through `gfx::soft::Target`
 and `Null` discards the frame (zeroed capture) — handy for logic/audio tests
 and benchmarks. With the `Sdl3` shell, the wgpu renderer creates its own
-surface from `Shell::window_handles()`; `open_renderer` validates compatibility
-through the registry before constructing it.
+surface from `Shell::window_handles()`, while `Software` rasterizes on the CPU
+and the shell blits the frame into the window with `present_pixels`; the same
+renderer switch (e.g. Vulkan → Software) works at runtime in the dev menu.
+Effect bodies (`Effect::glsl`) are translated to WGSL with naga and cached per
+effect by the wgpu renderer.
+
+### Building an app window
+
+Any type implementing `App` is an app: games, tools, dashboards, kiosks. With
+the `wgpu` feature (for the SDL3 shell + wgpu/software renderers) a complete
+windowed app is just:
+
+```toml
+# Cargo.toml
+[dependencies]
+phoenix = { path = "../phoenix-engine/crates/phoenix", features = ["wgpu"] }
+```
+
+```rust
+use phoenix::prelude::*;
+
+struct Hello;
+
+impl App for Hello {
+    fn update(&mut self, _ctx: &FrameCtx<'_>) {}
+
+    fn draw(&mut self, dl: &mut DrawList<'_>, _ctx: &FrameCtx<'_>) {
+        let (w, h) = (dl.size().x, dl.size().y);
+        dl.rect(rect(0.0, 0.0, w, h), Color::hex("#101820"));
+        dl.rect(rect(20.0, 20.0, w - 40.0, 40.0), rgb(1.0, 0.5, 0.1));
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let config = HostConfig::new(ShellKind::Sdl3, WindowConfig::new("Hello", (640.0, 360.0)));
+    let mut host = Host::new(config)?;
+    host.run(&mut Hello)?; // F1 dev menu when the `debug` feature is on
+    Ok(())
+}
+```
+
+Leave `.with_renderer(...)` unset for the fastest GPU API, or pick
+`Renderer::Software` to run without a GPU. Change `ShellKind::Sdl3` to
+`ShellKind::Headless` for the same app in CI/screenshots. Input arrives in
+`ctx.input` (`Key`, pointer, buttons), and `phoenix::ui`/`text` add widgets and
+font rendering on top of the same `DrawList`.
 
 ## Workspace layout
 
@@ -284,7 +329,7 @@ files to maintain.
 | `vigia-backend-fb` | `phoenix-shell-fb` | Ported as a shell with a `present_pixels` CPU presenter |
 | `debug` (F1 dev menu, `font8x8`) | `crates/phoenix-debug` | Ported: F1 overlay on the game's `DrawList`, compiled renderer choices, actions applied by the host |
 | `platform/pc`, `sdl2` | — | On the roadmap, to be ported on top of `phoenix-host` |
-| `backends/wgpu` | `phoenix-shell-sdl3` + `phoenix-renderer-wgpu` | Split into SDL3 shell (window/input/fullscreen/raw handles/audio) and wgpu 31 renderer (Vulkan/WgpuGl/Dx12/Metal, vsync, `WgpuOffscreen`); effects shaders pending |
+| `backends/wgpu` | `phoenix-shell-sdl3` + `phoenix-renderer-wgpu` | Split into SDL3 shell (window/input/fullscreen/raw handles/CPU presenter/audio) and wgpu 31 renderer (Vulkan/WgpuGl/Dx12/Metal, `Effect` shaders via naga, vsync, `WgpuOffscreen`) |
 | — | `phoenix` umbrella | New: one library for apps and games |
 | — | `phoenix-host` | New: portable frame loop, arena, `App`, renderer switching |
 | — | `phoenix-kernels` | New: audited native kernels (safe API, scalar reference, SIMD/asm islands) |

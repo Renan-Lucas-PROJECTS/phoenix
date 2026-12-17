@@ -13,6 +13,7 @@ phoenix-backend = { workspace = true }
 phoenix-core = { workspace = true, features = ["gfx"] }
 wgpu = { version = "31", default-features = false, features = ["std", "vulkan", "dx12", "metal", "gles", "wgsl"] }
 pollster = "1"
+naga = { version = "31", default-features = false, features = ["glsl-in", "wgsl-out"] }
 bytemuck = { version = "1", features = ["derive"] }
 raw-window-handle = "0.6"
 

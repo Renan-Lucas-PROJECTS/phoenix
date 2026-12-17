@@ -44,13 +44,15 @@
 
 ## Phase 1 — Shell × Renderer + real PC backends (next)
 
-- [ ] SDL3 CPU presenter (`present_pixels`) + native `renderers/opengl`
-      (OpenGL 3.3/GLES) so `Sdl3 + Software/OpenGl` compose like `Sdl3 + wgpu`
-- [ ] `renderers/opengl` native renderer alongside the wgpu GL backend
+- [x] SDL3 CPU presenter (`present_pixels`) so `Sdl3 + Software` renders into
+      the window (registry lists `Software` on `Sdl3`; dummy-driver test)
+- [ ] native `renderers/opengl` (OpenGL 3.3/GLES) alongside the wgpu GL
+      backend, so `Sdl3 + OpenGl` composes like `Sdl3 + wgpu/Software`
 - [ ] Port `examples/frame.rs` and `examples/parallel.rs`
 - [ ] CI job with SDL dummy video driver + windowed smoke test for SDL3/wgpu
-- [ ] wgpu backend polish: `Effect` shaders (GLSL→WGSL/naga or WGSL effects),
-      SDL3 gamepads and text input coverage
+- [x] wgpu renderer `Effect` shaders: GLSL bodies translated to WGSL with naga
+      (cached pipelines, per-batch `u_p` dynamic uniform offsets, offscreen tests)
+- [ ] wgpu renderer polish: SDL3 gamepads and extended text input coverage
 - [ ] Port `vigia/backends/sdl2` as `backends/sdl2`
 - [ ] WebGPU (`WebGpu` renderer) on wasm/web targets
 

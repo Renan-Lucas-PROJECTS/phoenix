@@ -29,7 +29,8 @@ to a target means choosing one of three boundaries:
 | Headless (CI/tests/demo) | `parallel` | `backends/headless` shell + `renderers/software` | Works today |
 | Linux framebuffer | `parallel` | `backends/fb` shell + `renderers/software` | Works today |
 | PC SDL3 shell + wgpu renderer (Vulkan/GL, D3D12/Metal per OS) | `parallel` | `backends/sdl3` + `renderers/wgpu` | Works today |
-| PC SDL3 + native OpenGL/software presenter | `parallel` | `renderers/opengl` + SDL3 CPU presenter | Roadmap |
+| PC SDL3 + software renderer (windowed CPU fallback) | `parallel` | `backends/sdl3` + `renderers/software` | Works today |
+| PC SDL3 + native OpenGL renderer | `parallel` | `renderers/opengl` | Roadmap |
 | Android | `parallel` | NDK + Vulkan/GLES | Roadmap |
 | WASM | serial | WebGL/WebGPU | Roadmap |
 | PS5 / Switch / Xbox | per SDK | GNM / NVN / D3D12 via shell | Roadmap (NDA) |

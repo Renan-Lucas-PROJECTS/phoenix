@@ -4,8 +4,8 @@
 //! input or OS lifecycle. A frame is rasterized into an RGBA framebuffer at
 //! the logical canvas size (`frame.size`) and handed to
 //! [`Shell::present_pixels`], so the same renderer works with the headless
-//! shell, the Linux framebuffer shell or any future shell with a CPU
-//! presenter.
+//! shell, the Linux framebuffer shell, the SDL3 window shell or any future
+//! shell with a CPU presenter.
 
 #![forbid(unsafe_code)]
 

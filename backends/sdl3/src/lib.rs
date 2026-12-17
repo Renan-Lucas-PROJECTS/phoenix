@@ -1,9 +1,12 @@
 //! SDL3 shell: window, keyboard/mouse input, fullscreen, raw window handles
-//! for GPU renderers, and SDL3 audio output.
+//! for GPU renderers, a CPU presenter for software frames, and SDL3 audio
+//! output.
 //!
 //! The shell knows nothing about rendering APIs: GPU renderers (for example
 //! `phoenix-renderer-wgpu`) obtain [`WindowHandles`] through
-//! [`Shell::window_handles`] and create their own surface. SDL3 is built from
+//! [`Shell::window_handles`] and create their own surface, while CPU renderers
+//! (`Software`/`Null`) hand finished pixels to [`Shell::present_pixels`], which
+//! scales and blits them into the SDL window surface. SDL3 is built from
 //! source through the `sdl3` crate so PC builds are self-contained.
 //!
 //! The crate is safe Rust: SDL3 calls are wrapped by the `sdl3` crate and raw
@@ -18,6 +21,7 @@ use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use sdl3::audio::{AudioCallback, AudioFormat, AudioSpec, AudioStream};
 use sdl3::event::{Event, WindowEvent};
 use sdl3::keyboard::Keycode;
+use sdl3::pixels::PixelFormatDetails;
 
 /// SDL3 window shell.
 pub struct Sdl3Shell {
@@ -230,6 +234,151 @@ impl Shell for Sdl3Shell {
             display: display.as_raw(),
         })
     }
+
+    fn present_pixels(&mut self, pixels: &[u32], width: u32, height: u32) -> Result<(), String> {
+        let (lw, lh) = (width as usize, height as usize);
+        if lw == 0 || lh == 0 || pixels.is_empty() {
+            return Ok(());
+        }
+        if pixels.len() < lw * lh {
+            return Err(format!(
+                "present_pixels: expected at least {} pixels ({lw}x{lh}), got {}",
+                lw * lh,
+                pixels.len()
+            ));
+        }
+        let mut surface = self
+            .window
+            .surface(&self.event_pump)
+            .map_err(|error| format!("SDL window surface failed: {error}"))?;
+        let format = surface.pixel_format();
+        let details = format.details();
+        let bpp = details.bytes_per_pixel as usize;
+        if !format.is_packed() || !(1..=4).contains(&bpp) {
+            return Err(format!(
+                "SDL3 CPU presentation does not support window surface format {format:?}"
+            ));
+        }
+        let layout = PixelLayout::from_details(&details);
+        let (sw, sh) = (surface.width() as usize, surface.height() as usize);
+        let pitch = surface.pitch() as usize;
+        surface.with_lock_mut(|dst| blit_pixels(dst, pitch, sw, sh, layout, pixels, lw, lh))?;
+        surface
+            .finish()
+            .map_err(|error| format!("SDL window surface update failed: {error}"))
+    }
+}
+
+/// Packed pixel layout of an SDL window surface, derived from its masks.
+#[derive(Clone, Copy, Debug)]
+struct PixelLayout {
+    bytes_per_pixel: usize,
+    r_mask: u32,
+    g_mask: u32,
+    b_mask: u32,
+    a_mask: u32,
+    r_bits: u8,
+    g_bits: u8,
+    b_bits: u8,
+    a_bits: u8,
+    r_shift: u8,
+    g_shift: u8,
+    b_shift: u8,
+    a_shift: u8,
+}
+
+impl PixelLayout {
+    fn from_details(details: &PixelFormatDetails) -> Self {
+        Self {
+            bytes_per_pixel: details.bytes_per_pixel as usize,
+            r_mask: details.r_mask,
+            g_mask: details.g_mask,
+            b_mask: details.b_mask,
+            a_mask: details.a_mask,
+            r_bits: details.r_bits,
+            g_bits: details.g_bits,
+            b_bits: details.b_bits,
+            a_bits: details.a_bits,
+            r_shift: details.r_shift,
+            g_shift: details.g_shift,
+            b_shift: details.b_shift,
+            a_shift: details.a_shift,
+        }
+    }
+
+    fn pack(self, pixel: u32) -> u32 {
+        fn channel(v: u32, bits: u8, shift: u8, mask: u32) -> u32 {
+            if bits == 0 || mask == 0 {
+                return 0;
+            }
+            let scaled = if bits >= 8 {
+                v << (bits - 8)
+            } else {
+                v >> (8 - bits)
+            };
+            (scaled << shift) & mask
+        }
+        let r = (pixel >> 16) & 0xff;
+        let g = (pixel >> 8) & 0xff;
+        let b = pixel & 0xff;
+        let a = (pixel >> 24) & 0xff;
+        channel(r, self.r_bits, self.r_shift, self.r_mask)
+            | channel(g, self.g_bits, self.g_shift, self.g_mask)
+            | channel(b, self.b_bits, self.b_shift, self.b_mask)
+            | channel(a, self.a_bits, self.a_shift, self.a_mask)
+    }
+}
+
+/// Scales `pixels` (0xAARRGGBB) into a packed SDL surface, keeping the aspect
+/// ratio with black letterbox bars.
+#[allow(clippy::too_many_arguments)]
+fn blit_pixels(
+    dst: &mut [u8],
+    pitch: usize,
+    sw: usize,
+    sh: usize,
+    layout: PixelLayout,
+    pixels: &[u32],
+    lw: usize,
+    lh: usize,
+) -> Result<(), String> {
+    let bpp = layout.bytes_per_pixel;
+    if lw == 0 || lh == 0 || sw == 0 || sh == 0 {
+        return Ok(());
+    }
+    if pixels.len() < lw * lh {
+        return Err(format!(
+            "present_pixels: expected at least {} pixels ({lw}x{lh}), got {}",
+            lw * lh,
+            pixels.len()
+        ));
+    }
+    if pitch < sw * bpp || dst.len() < pitch * sh {
+        return Err("present_pixels: SDL surface buffer is smaller than expected".to_owned());
+    }
+    dst.fill(0);
+    let scale = (sw as f32 / lw as f32).min(sh as f32 / lh as f32);
+    let dw = ((lw as f32 * scale).round() as usize).clamp(1, sw);
+    let dh = ((lh as f32 * scale).round() as usize).clamp(1, sh);
+    let ox = (sw - dw) / 2;
+    let oy = (sh - dh) / 2;
+    for y in 0..dh {
+        let sy = (y * lh / dh).min(lh - 1);
+        let src_row = &pixels[sy * lw..sy * lw + lw];
+        let row_start = (oy + y) * pitch + ox * bpp;
+        let row = &mut dst[row_start..row_start + dw * bpp];
+        for x in 0..dw {
+            let sx = (x * lw / dw).min(lw - 1);
+            let bytes = layout.pack(src_row[sx]).to_ne_bytes();
+            let out = if cfg!(target_endian = "big") {
+                &bytes[4 - bpp..]
+            } else {
+                &bytes[..bpp]
+            };
+            row[x * bpp..(x + 1) * bpp].copy_from_slice(out);
+        }
+    }
+    Ok(())
 }
 
 struct MixCallback {
@@ -333,5 +482,79 @@ pub struct Sdl3AudioFactory;
 impl AudioFactory for Sdl3AudioFactory {
     fn open(rate: u32, mix: MixFn) -> Result<Box<dyn Audio>, String> {
         Ok(Box::new(Sdl3Audio::open(rate, mix)?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packs_argb_into_xrgb8888_and_rgb565() {
+        let xrgb = PixelLayout {
+            bytes_per_pixel: 4,
+            r_mask: 0x00ff_0000,
+            g_mask: 0x0000_ff00,
+            b_mask: 0x0000_00ff,
+            a_mask: 0,
+            r_bits: 8,
+            g_bits: 8,
+            b_bits: 8,
+            a_bits: 0,
+            r_shift: 16,
+            g_shift: 8,
+            b_shift: 0,
+            a_shift: 0,
+        };
+        assert_eq!(xrgb.pack(0xff12_3456), 0x0012_3456);
+        let rgb565 = PixelLayout {
+            bytes_per_pixel: 2,
+            r_mask: 0xf800,
+            g_mask: 0x07e0,
+            b_mask: 0x001f,
+            a_mask: 0,
+            r_bits: 5,
+            g_bits: 6,
+            b_bits: 5,
+            a_bits: 0,
+            r_shift: 11,
+            g_shift: 5,
+            b_shift: 0,
+            a_shift: 0,
+        };
+        assert_eq!(rgb565.pack(0xffff_ffff), 0xffff);
+        assert_eq!(rgb565.pack(0xffff_0000), 0xf800);
+        assert_eq!(rgb565.pack(0xff00_ff00), 0x07e0);
+    }
+
+    #[test]
+    fn blit_scales_nearest_and_letterboxes() {
+        let layout = PixelLayout {
+            bytes_per_pixel: 4,
+            r_mask: 0x00ff_0000,
+            g_mask: 0x0000_ff00,
+            b_mask: 0x0000_00ff,
+            a_mask: 0,
+            r_bits: 8,
+            g_bits: 8,
+            b_bits: 8,
+            a_bits: 0,
+            r_shift: 16,
+            g_shift: 8,
+            b_shift: 0,
+            a_shift: 0,
+        };
+        let src = [0xffff_0000, 0xff00_00ff];
+        let mut dst = vec![0xaa; 4 * 4 * 4];
+        blit_pixels(&mut dst, 16, 4, 4, layout, &src, 2, 1).unwrap();
+        let px = |x: usize, y: usize| {
+            let o = y * 16 + x * 4;
+            u32::from_le_bytes([dst[o], dst[o + 1], dst[o + 2], dst[o + 3]])
+        };
+        assert_eq!(px(0, 0), 0);
+        assert_eq!(px(0, 1), 0x00ff_0000);
+        assert_eq!(px(3, 1), 0x0000_00ff);
+        assert_eq!(px(3, 2), 0x0000_00ff);
+        assert_eq!(px(0, 3), 0);
     }
 }

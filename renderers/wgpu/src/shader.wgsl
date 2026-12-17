@@ -3,7 +3,7 @@
 
 struct Globals {
     canvas: vec2<f32>,
-    _pad: vec2<f32>,
+    target_size: vec2<f32>,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -20,6 +20,7 @@ struct VertexOut {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
+    @location(2) logical_pos: vec2<f32>,
 };
 
 @vertex
@@ -32,6 +33,7 @@ fn vs_main(in: VertexIn) -> VertexOut {
     out.clip_position = vec4<f32>(ndc, 0.0, 1.0);
     out.uv = in.uv;
     out.color = in.color;
+    out.logical_pos = in.pos;
     return out;
 }
 

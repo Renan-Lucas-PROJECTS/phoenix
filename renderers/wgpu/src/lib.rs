@@ -10,11 +10,13 @@
 //!
 //! The frame path consumes the same `gfx::Frame` as the software renderer:
 //! premultiplied vertex colors, textures (`Rgba8Premul`, `A8`, `Indexed8`
-//! converted to RGBA8 on upload), `Mix`/`Add`/`Sub` blend modes and scissor
-//! rectangles are supported. `Effect` shaders are not implemented yet and
-//! return an explicit error instead of rendering incorrectly.
+//! converted to RGBA8 on upload), `Mix`/`Add`/`Sub` blend modes, scissor
+//! rectangles and `Effect` shaders are supported. Effect GLSL bodies are
+//! translated to WGSL with naga and cached per effect; the 16 `u_p` parameters
+//! are uploaded per batch through a dynamic uniform offset.
 #![allow(unsafe_code)]
 
+mod effects;
 mod renderer;
 
 use phoenix_backend::{Config, Effect, Frame, Renderer, RendererInstance, Shell, WindowHandles};
@@ -331,5 +333,136 @@ mod tests {
             .err()
             .expect("software is not a wgpu renderer");
         assert!(error.contains("not handled by the wgpu backend"), "{error}");
+    }
+
+    fn ignore_soft(
+        _: &phoenix_core::gfx::Fragment,
+        _: &[f32; phoenix_core::gfx::PARAMS],
+    ) -> phoenix_core::color::Premul {
+        phoenix_core::color::Premul {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.0,
+        }
+    }
+
+    static EFFECTS: [Effect; 3] = [
+        Effect {
+            name: "solid",
+            glsl: r#"
+vec4 effect(vec2 uv, vec2 pos, vec4 color, vec4 tex) {
+    return vec4(u_p[0], u_p[1], u_p[2], 1.0);
+}
+"#,
+            soft: ignore_soft,
+        },
+        Effect {
+            name: "gradient",
+            glsl: r#"
+vec4 effect(vec2 uv, vec2 pos, vec4 color, vec4 tex) {
+    float a = (1.0 - smoothstep(u_p[3], u_p[4], pow(uv.x, u_p[6]))) * u_p[5];
+    return vec4(vec3(u_p[0], u_p[1], u_p[2]) * a, a);
+}
+"#,
+            soft: ignore_soft,
+        },
+        Effect {
+            name: "position",
+            glsl: r#"
+vec4 effect(vec2 uv, vec2 pos, vec4 color, vec4 tex) {
+    return vec4(pos.x / u_p[0], pos.y / u_p[1], 0.0, 1.0);
+}
+"#,
+            soft: ignore_soft,
+        },
+    ];
+
+    fn effect_params(values: &[f32]) -> [f32; phoenix_core::gfx::PARAMS] {
+        let mut params = [0.0; phoenix_core::gfx::PARAMS];
+        for (slot, value) in params.iter_mut().zip(values) {
+            *slot = *value;
+        }
+        params
+    }
+
+    #[test]
+    fn offscreen_applies_effect_glsl_and_per_batch_params() {
+        let Some(mut offscreen) = open_offscreen(16, 8) else {
+            eprintln!("skipping wgpu effect test: no adapter available");
+            return;
+        };
+        let mut mem = vec![0u8; 1 << 16];
+        let fba = FixedBufferAllocator::new(&mut mem);
+        let mut dl = DrawList::new(&fba, v2(16.0, 8.0));
+        dl.rect(rect(0.0, 0.0, 16.0, 8.0), Color::BLACK);
+        dl.set_effect(1, effect_params(&[1.0, 0.0, 0.0]));
+        dl.rect(rect(0.0, 0.0, 8.0, 8.0), Color::WHITE);
+        dl.set_effect(1, effect_params(&[0.0, 1.0, 0.0]));
+        dl.rect(rect(8.0, 0.0, 8.0, 8.0), Color::WHITE);
+        offscreen.render(&dl.frame(), &EFFECTS).expect("render");
+        let pixels = offscreen.read_pixels().expect("readback");
+        approx(pixel(&pixels, 16, 2, 4), [255, 0, 0, 255], 2);
+        approx(pixel(&pixels, 16, 14, 4), [0, 255, 0, 255], 2);
+    }
+
+    #[test]
+    fn offscreen_effect_uv_and_logical_position_match_contract() {
+        let Some(mut offscreen) = open_offscreen(16, 8) else {
+            eprintln!("skipping wgpu effect test: no adapter available");
+            return;
+        };
+        let mut mem = vec![0u8; 1 << 16];
+        let fba = FixedBufferAllocator::new(&mut mem);
+        let mut dl = DrawList::new(&fba, v2(16.0, 8.0));
+        dl.rect(rect(0.0, 0.0, 16.0, 8.0), Color::BLACK);
+        dl.set_effect(2, effect_params(&[1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0]));
+        dl.rect(rect(0.0, 0.0, 16.0, 8.0), Color::WHITE);
+        offscreen.render(&dl.frame(), &EFFECTS).expect("render");
+        let pixels = offscreen.read_pixels().expect("readback");
+        let left = pixel(&pixels, 16, 0, 4);
+        let right = pixel(&pixels, 16, 15, 4);
+        assert!(left[0] > 230, "left should be bright at uv.x ~ 0: {left:?}");
+        assert!(right[0] < 25, "right should be dark at uv.x ~ 1: {right:?}");
+
+        let mut dl = DrawList::new(&fba, v2(16.0, 8.0));
+        dl.rect(rect(0.0, 0.0, 16.0, 8.0), Color::BLACK);
+        dl.set_effect(3, effect_params(&[16.0, 8.0]));
+        dl.rect(rect(0.0, 0.0, 16.0, 8.0), Color::WHITE);
+        offscreen.render(&dl.frame(), &EFFECTS).expect("render");
+        let pixels = offscreen.read_pixels().expect("readback");
+        approx(pixel(&pixels, 16, 0, 0), [8, 16, 0, 255], 3);
+        approx(pixel(&pixels, 16, 15, 7), [247, 239, 0, 255], 4);
+    }
+
+    #[test]
+    fn offscreen_reports_missing_and_invalid_effects() {
+        let Some(mut offscreen) = open_offscreen(8, 8) else {
+            eprintln!("skipping wgpu effect test: no adapter available");
+            return;
+        };
+        let mut mem = vec![0u8; 1 << 14];
+        let fba = FixedBufferAllocator::new(&mut mem);
+        let mut dl = DrawList::new(&fba, v2(8.0, 8.0));
+        dl.set_effect(9, effect_params(&[]));
+        dl.rect(rect(0.0, 0.0, 8.0, 8.0), Color::WHITE);
+        let error = offscreen
+            .render(&dl.frame(), &EFFECTS)
+            .expect_err("unknown effect id must fail");
+        assert!(error.contains("effect id 9"), "unexpected: {error}");
+
+        let broken = [Effect {
+            name: "broken",
+            glsl: "vec4 effect(vec2 uv, vec2 pos, vec4 color, vec4 tex) { return nope; }",
+            soft: ignore_soft,
+        }];
+        let mut dl = DrawList::new(&fba, v2(8.0, 8.0));
+        dl.set_effect(1, effect_params(&[]));
+        dl.rect(rect(0.0, 0.0, 8.0, 8.0), Color::WHITE);
+        let error = offscreen
+            .render(&dl.frame(), &broken)
+            .expect_err("invalid GLSL must fail");
+        assert!(error.contains("broken"), "unexpected: {error}");
+        assert!(error.contains("GLSL parse"), "unexpected: {error}");
     }
 }

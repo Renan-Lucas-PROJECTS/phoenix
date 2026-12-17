@@ -66,7 +66,7 @@ pub fn renderers_for(shell: ShellKind) -> &'static [Renderer] {
         #[cfg(all(feature = "shell-fb", target_os = "linux"))]
         ShellKind::Framebuffer => software_visible(),
         #[cfg(feature = "shell-sdl3")]
-        ShellKind::Sdl3 => wgpu_all(),
+        ShellKind::Sdl3 => sdl3_all(),
         #[allow(unreachable_patterns)]
         _ => &[],
     }
@@ -100,14 +100,18 @@ fn software_visible() -> &'static [Renderer] {
     &[]
 }
 
-#[cfg(all(feature = "shell-sdl3", feature = "renderer-wgpu"))]
-fn wgpu_all() -> &'static [Renderer] {
-    phoenix_renderer_wgpu::SUPPORTED_RENDERERS
-}
-
-#[cfg(all(feature = "shell-sdl3", not(feature = "renderer-wgpu")))]
-fn wgpu_all() -> &'static [Renderer] {
-    &[]
+#[cfg(feature = "shell-sdl3")]
+fn sdl3_all() -> &'static [Renderer] {
+    use std::sync::OnceLock;
+    static COMPILED: OnceLock<Vec<Renderer>> = OnceLock::new();
+    COMPILED.get_or_init(|| {
+        let mut list = Vec::new();
+        #[cfg(feature = "renderer-wgpu")]
+        list.extend_from_slice(phoenix_renderer_wgpu::SUPPORTED_RENDERERS);
+        #[cfg(feature = "renderer-software")]
+        list.push(Renderer::Software);
+        list
+    })
 }
 
 /// Returns `true` when `shell` is compiled in and supports `renderer`.
@@ -330,13 +334,16 @@ mod tests {
 
     #[test]
     #[cfg(feature = "wgpu")]
-    fn sdl3_shell_exposes_compiled_wgpu_renderers() {
+    fn sdl3_shell_exposes_compiled_renderers() {
         assert!(shells().contains(&ShellKind::Sdl3));
-        let wgpu_renderers = renderers_for(ShellKind::Sdl3);
-        assert!(!wgpu_renderers.is_empty());
-        assert!(wgpu_renderers.contains(&default_renderer(ShellKind::Sdl3)));
+        let sdl3_renderers = renderers_for(ShellKind::Sdl3);
+        assert!(!sdl3_renderers.is_empty());
+        assert!(sdl3_renderers.contains(&default_renderer(ShellKind::Sdl3)));
+        #[cfg(feature = "renderer-software")]
+        assert!(supports(ShellKind::Sdl3, Renderer::Software));
+        #[cfg(not(feature = "renderer-software"))]
         assert!(!supports(ShellKind::Sdl3, Renderer::Software));
-        assert!(renderers().iter().any(|r| wgpu_renderers.contains(r)));
+        assert!(renderers().iter().any(|r| sdl3_renderers.contains(r)));
         let catalog = catalog();
         assert!(catalog.iter().any(|entry| entry.shell == ShellKind::Sdl3));
 

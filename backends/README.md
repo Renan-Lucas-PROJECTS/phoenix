@@ -20,10 +20,10 @@ contains what was compiled in.
 | --- | --- | --- | --- |
 | `phoenix-shell-headless` (`backends/headless`) | Shell | `Headless` | Complete (CI, tests, demo) |
 | `phoenix-shell-fb` (`backends/fb`) | Shell | `Framebuffer` | Complete (Linux `/dev/fb0`) |
-| `phoenix-shell-sdl3` (`backends/sdl3`) | Shell | `Sdl3` | Complete PC window/input/fullscreen + raw handles + SDL3 audio |
+| `phoenix-shell-sdl3` (`backends/sdl3`) | Shell | `Sdl3` | Complete PC window/input/fullscreen + raw handles + CPU presenter + SDL3 audio |
 | `phoenix-renderer-software` (`renderers/software`) | Renderer | `Software`, `Null` | Complete (CPU rasterizer + discard) |
-| `phoenix-renderer-wgpu` (`renderers/wgpu`) | Renderer | `Vulkan`, `WgpuGl` (+ `Dx12` Windows, `Metal` macOS) | Complete for windowed shells + `WgpuOffscreen`; `Effect` shaders pending |
-| SDL3 OpenGL/software presenter (planned) | Shell capability / renderer | `OpenGl`, `Software` on `Sdl3` | Roadmap |
+| `phoenix-renderer-wgpu` (`renderers/wgpu`) | Renderer | `Vulkan`, `WgpuGl` (+ `Dx12` Windows, `Metal` macOS) | Complete for windowed shells + `WgpuOffscreen`; `Effect` shaders via naga |
+| SDL3 OpenGL renderer (planned) | Renderer | `OpenGl` on `Sdl3` | Roadmap |
 | Win32 / X11 / Wayland shells (planned) | Shell | `Win32`, `X11`, `Wayland` | Roadmap |
 | Android / PS2 / PS3 / PS5 / Switch / Xbox shells + `Gles`, `Gs`, `Rsx`, `Gnm`, `Nvn` renderers | both | planned catalog | Roadmap (console SDKs under NDA) |
 
@@ -33,7 +33,7 @@ Compiled compatibility matrix today:
 | --- | --- | --- |
 | `Headless` | `Software`, `Null` | deterministic capture; `Null` zeroes the capture |
 | `Framebuffer` | `Software` | `present_pixels` scales into the framebuffer |
-| `Sdl3` | `Vulkan`, `WgpuGl` (+ `Dx12`/`Metal` per OS) | wgpu renderer creates its surface from `Shell::window_handles()` |
+| `Sdl3` | `Vulkan`, `WgpuGl` (+ `Dx12`/`Metal` per OS), `Software` | wgpu renderer creates its surface from `Shell::window_handles()`; `Software` uses the shell's `present_pixels` |
 
 The planned catalog per shell lives in `ShellKind::renderers()`. The compiled
 truth comes from the registry: `phoenix_backends::renderers_for(shell)` returns
@@ -43,9 +43,10 @@ Enable the PC wgpu combination with the `wgpu` feature (registry, host, umbrella
 and demo forward it) and try it with:
 
 ```sh
-cargo xtask demo-wgpu       # SDL3 shell + wgpu renderer, real window
-cargo xtask demo-wgpu 60    # renders 60 frames and exits
-cargo xtask demo            # headless shell + software renderer
+cargo xtask demo-wgpu               # SDL3 shell + wgpu renderer, real window
+cargo xtask demo-wgpu 60            # renders 60 frames and exits
+cargo xtask demo-wgpu 60 software   # SDL3 shell + CPU software renderer
+cargo xtask demo                    # headless shell + software renderer
 ```
 
 See [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) and

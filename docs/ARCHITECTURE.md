@@ -81,8 +81,9 @@ audio::Mixer::mix(&mut out) <- device callback (dyn Audio)
 - `Frame` is a read-only view (`vertices`, `indices`, `batches`) shared by all
   renderers and by `gfx::soft::Target` workers.
 - `Effect` is a small per-pixel program supplied twice: GLSL for GPUs and a
-  Rust function for the software renderer (wgpu effect shaders are pending and
-  return an explicit error).
+  Rust function for the software renderer. The wgpu renderer translates the
+  GLSL body to WGSL with naga (cached per effect) and uploads the 16 `u_p`
+  parameters per batch through a dynamic uniform offset.
 
 ## Shells and renderers (orthogonal)
 
@@ -94,8 +95,8 @@ framebuffer or headless output.
 - `window_handles() -> Option<WindowHandles>` — raw window/display handles for
   GPU renderers, so renderers never depend on SDL/Win32/X11;
 - `present_pixels(pixels, w, h)` — CPU presenter used by the software/Null
-  renderers (headless accepts and ignores pixels; framebuffer scales them into
-  `/dev/fb0`; SDL3 CPU presenter is still a follow-up).
+  renderers (headless accepts and ignores pixels; framebuffer and SDL3 scale
+  them into `/dev/fb0` and the window surface respectively).
 
 **Renderer** (`phoenix_backend::RendererInstance`, identity `Renderer`):
 
@@ -123,7 +124,7 @@ Compiled matrix today:
 | --- | --- | --- |
 | `Headless` | `Software`, `Null` | deterministic capture; `Null` zeroes the capture |
 | `Framebuffer` | `Software` | `present_pixels` scales into the framebuffer |
-| `Sdl3` | wgpu renderer APIs: `Vulkan`, `WgpuGl` (+ `Dx12` Windows, `Metal` macOS) | window/input/fullscreen + raw handles + SDL3 audio |
+| `Sdl3` | wgpu renderer APIs: `Vulkan`, `WgpuGl` (+ `Dx12` Windows, `Metal` macOS); `Software` | window/input/fullscreen + raw handles + CPU presenter + SDL3 audio |
 
 Planned shells (`Sdl2`, `Win32`, `X11`, `Wayland`, `Android`, `Ps2`, `Ps3`,
 `Ps5`, `Switch`, `Xbox`) and renderers (`OpenGl`, `Gles`, `Gs`, `Rsx`, `Gnm`,

@@ -102,7 +102,9 @@ new crates:
 
 - `phoenix-shell-sdl3`: SDL3 0.23 (built from source through CMake) window,
   keyboard/mouse/wheel/text input, fullscreen, `WindowHandles` for GPU
-  renderers and `Sdl3AudioFactory` (callback stream). Safe Rust only;
+  renderers, a CPU presenter (`present_pixels` blits scaled software frames
+  into the window surface for `Sdl3 + Software`) and `Sdl3AudioFactory`
+  (callback stream). Safe Rust only;
 - `phoenix-renderer-wgpu`: current `wgpu 31` renderer implementing
   `RendererInstance`; creates its surface from `Shell::window_handles()` (one
   audited raw-handle `unsafe` block) and supports Linux `Vulkan`/`WgpuGl`,
@@ -115,7 +117,10 @@ new crates:
   non-sRGB format so colors match the software renderer;
 - `WgpuOffscreen` renders the same frames to a texture and reads back RGBA8,
   keeping GPU unit tests possible without a window;
-- `Effect` shaders are not implemented yet and return explicit errors.
+- `Effect` shaders: the GLSL body is rewritten/wrapped for the Phoenix
+  bindings and translated to WGSL with naga; pipelines are cached per effect
+  and the 16 `u_p` parameters are uploaded per batch through a dynamic uniform
+  offset. Covered by offscreen GPU tests (params, `uv`/`pos`, invalid GLSL).
 
 ## What is new in Phoenix
 
@@ -248,7 +253,7 @@ that module and its API for compatibility, and adds a portable layer on top:
 | --- | --- |
 | `platform/pc` (SDL3 + OpenGL/software + audio + screenshot) | `backends/sdl3` |
 | `backends/sdl2` | `backends/sdl2` |
-| `backends/wgpu` (old wgpu/offscreen) | superseded by `phoenix-shell-sdl3` + `phoenix-renderer-wgpu` (wgpu 31); effects shaders still pending |
+| `backends/wgpu` (old wgpu/offscreen) | superseded by `phoenix-shell-sdl3` + `phoenix-renderer-wgpu` (wgpu 31, `Effect` shaders via naga) |
 | `debug` (F1 dev menu, `font8x8`) | Ported to `crates/phoenix-debug` (done) |
 | `examples/frame.rs` and `examples/parallel.rs` | Phoenix `examples/` |
 | `docs/DEV_MENU.md`, `docs/PARALLEL.md` | Phoenix docs |

@@ -2,8 +2,8 @@
 //!
 //! `GpuRenderer` owns the device, queue, pipelines and texture cache. It has
 //! no window dependency, so the same code renders to a window surface
-//! (`WgpuVideo`) and to offscreen textures (`WgpuOffscreen`, used by tests and
-//! golden-frame tools).
+//! (`WgpuRenderer`) and to offscreen textures (`WgpuOffscreen`, used by tests
+//! and golden-frame tools).
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -12,8 +12,12 @@ use bytemuck::{Pod, Zeroable};
 use phoenix_backend::Renderer;
 use phoenix_core::gfx::{Blend, Effect, Format, Frame, Texture, NO_EFFECT};
 
+use crate::effects::compile_glsl;
+
 const SHADER: &str = include_str!("shader.wgsl");
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// 16 params, one scalar stored in the `.x` lane of a `vec4` each.
+const EFFECT_PARAMS_BYTES: u64 = 16 * 16;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -26,8 +30,90 @@ struct GpuVertex {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Globals {
+    canvas: [f32; 2],
     target: [f32; 2],
-    _pad: [f32; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct EffectKey {
+    name: &'static str,
+    ptr: usize,
+    len: usize,
+}
+
+struct EffectPipelines {
+    /// Kept alive for diagnostics/lifetime clarity; pipelines also retain it.
+    _module: wgpu::ShaderModule,
+    pipelines: [wgpu::RenderPipeline; 3],
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    vertex_module: &wgpu::ShaderModule,
+    vertex_entry: &str,
+    fragment_module: &wgpu::ShaderModule,
+    fragment_entry: &str,
+    format: wgpu::TextureFormat,
+    blend: Blend,
+    label: &str,
+) -> wgpu::RenderPipeline {
+    let attributes = [
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x2,
+            offset: 0,
+            shader_location: 0,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x2,
+            offset: 8,
+            shader_location: 1,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 16,
+            shader_location: 2,
+        },
+    ];
+    let vertex_layout = wgpu::VertexBufferLayout {
+        array_stride: core::mem::size_of::<GpuVertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &attributes,
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: vertex_module,
+            entry_point: Some(vertex_entry),
+            compilation_options: Default::default(),
+            buffers: &[Some(vertex_layout)],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+            unclipped_depth: false,
+            polygon_mode: wgpu::PolygonMode::Fill,
+            conservative: false,
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: fragment_module,
+            entry_point: Some(fragment_entry),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(blend_state(blend)),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 type TextureKey = (usize, u16, u16, usize, u8);
@@ -144,7 +230,13 @@ fn texture_to_rgba8(texture: &Texture<'_>) -> Result<Vec<u8>, String> {
 pub(crate) struct GpuRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    target_format: wgpu::TextureFormat,
+    vertex_shader: wgpu::ShaderModule,
+    pipeline_layout: wgpu::PipelineLayout,
+    params_layout: wgpu::BindGroupLayout,
+    params_stride: u64,
     pipelines: [wgpu::RenderPipeline; 3],
+    effect_pipelines: HashMap<EffectKey, EffectPipelines>,
     globals_buffer: wgpu::Buffer,
     globals_bind_group: wgpu::BindGroup,
     texture_layout: wgpu::BindGroupLayout,
@@ -200,75 +292,54 @@ impl GpuRenderer {
             ],
         });
 
+        let params_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("phoenix-wgpu-params-layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: wgpu::BufferSize::new(EFFECT_PARAMS_BYTES),
+                },
+                count: None,
+            }],
+        });
+
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("phoenix-wgpu-pipeline-layout"),
-            bind_group_layouts: &[Some(&globals_layout), Some(&texture_layout)],
+            bind_group_layouts: &[
+                Some(&globals_layout),
+                Some(&texture_layout),
+                Some(&params_layout),
+            ],
             immediate_size: 0,
         });
 
-        let vertex_layout = wgpu::VertexBufferLayout {
-            array_stride: core::mem::size_of::<GpuVertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &[
-                wgpu::VertexAttribute {
-                    format: wgpu::VertexFormat::Float32x2,
-                    offset: 0,
-                    shader_location: 0,
-                },
-                wgpu::VertexAttribute {
-                    format: wgpu::VertexFormat::Float32x2,
-                    offset: 8,
-                    shader_location: 1,
-                },
-                wgpu::VertexAttribute {
-                    format: wgpu::VertexFormat::Float32x4,
-                    offset: 16,
-                    shader_location: 2,
-                },
-            ],
-        };
-
-        let make_pipeline = |label: &str, blend: Blend| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_main"),
-                    compilation_options: Default::default(),
-                    buffers: &[Some(vertex_layout.clone())],
-                },
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    unclipped_depth: false,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    conservative: false,
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_main"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: Some(blend_state(blend)),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-
-        let pipelines = [
-            make_pipeline("phoenix-wgpu-mix", Blend::Mix),
-            make_pipeline("phoenix-wgpu-add", Blend::Add),
-            make_pipeline("phoenix-wgpu-sub", Blend::Sub),
-        ];
+        let mut pipelines_vec = Vec::with_capacity(3);
+        for (label, blend) in [
+            ("phoenix-wgpu-mix", Blend::Mix),
+            ("phoenix-wgpu-add", Blend::Add),
+            ("phoenix-wgpu-sub", Blend::Sub),
+        ] {
+            pipelines_vec.push(create_pipeline(
+                &device,
+                &pipeline_layout,
+                &shader,
+                "vs_main",
+                &shader,
+                "fs_main",
+                format,
+                blend,
+                label,
+            ));
+        }
+        let pipelines: [wgpu::RenderPipeline; 3] = pipelines_vec
+            .try_into()
+            .map_err(|_| "invalid pipeline count".to_owned())
+            .expect("three blend pipelines");
+        let align = u64::from(device.limits().min_uniform_buffer_offset_alignment.max(1));
+        let params_stride = EFFECT_PARAMS_BYTES.div_ceil(align) * align;
 
         let globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("phoenix-wgpu-globals"),
@@ -343,7 +414,13 @@ impl GpuRenderer {
         Self {
             device,
             queue,
+            target_format: format,
+            vertex_shader: shader,
+            pipeline_layout,
+            params_layout,
+            params_stride,
             pipelines,
+            effect_pipelines: HashMap::new(),
             globals_buffer,
             globals_bind_group,
             texture_layout,
@@ -351,6 +428,61 @@ impl GpuRenderer {
             white_bind_group,
             textures: HashMap::new(),
         }
+    }
+
+    fn ensure_effect_pipelines(&mut self, effect: &Effect) -> Result<EffectKey, String> {
+        let key = EffectKey {
+            name: effect.name,
+            ptr: effect.glsl.as_ptr() as usize,
+            len: effect.glsl.len(),
+        };
+        if self.effect_pipelines.contains_key(&key) {
+            return Ok(key);
+        }
+        let wgsl = compile_glsl(effect.glsl, effect.name)?;
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("phoenix-wgpu-effect"),
+                source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+            });
+        let mut pipelines_vec = Vec::with_capacity(3);
+        for (label, blend) in [
+            ("phoenix-wgpu-effect-mix", Blend::Mix),
+            ("phoenix-wgpu-effect-add", Blend::Add),
+            ("phoenix-wgpu-effect-sub", Blend::Sub),
+        ] {
+            pipelines_vec.push(create_pipeline(
+                &self.device,
+                &self.pipeline_layout,
+                &self.vertex_shader,
+                "vs_main",
+                &module,
+                "main",
+                self.target_format,
+                blend,
+                label,
+            ));
+        }
+        let error = pollster::block_on(scope.pop());
+        if let Some(error) = error {
+            return Err(format!(
+                "wgpu effect {:?}: pipeline creation failed: {error}",
+                effect.name
+            ));
+        }
+        let pipelines: [wgpu::RenderPipeline; 3] = pipelines_vec
+            .try_into()
+            .map_err(|_| format!("wgpu effect {:?}: invalid pipeline count", effect.name))?;
+        self.effect_pipelines.insert(
+            key,
+            EffectPipelines {
+                _module: module,
+                pipelines,
+            },
+        );
+        Ok(key)
     }
 
     pub(crate) fn device(&self) -> &wgpu::Device {
@@ -449,15 +581,17 @@ impl GpuRenderer {
         frame: &Frame<'_, '_>,
         effects: &[Effect],
     ) -> Result<(), String> {
-        for batch in frame.batches {
+        let mut batch_effects: Vec<Option<EffectKey>> = vec![None; frame.batches.len()];
+        for (index, batch) in frame.batches.iter().enumerate() {
             if batch.effect != NO_EFFECT {
-                let name = effects
-                    .get(batch.effect as usize - 1)
-                    .map_or("unknown", |effect| effect.name);
-                return Err(format!(
-                    "wgpu backend: effect id {} ({name}) is not implemented yet",
-                    batch.effect
-                ));
+                let effect = effects.get(batch.effect as usize - 1).ok_or_else(|| {
+                    format!(
+                        "wgpu backend: effect id {} is not defined ({} effect(s) supplied)",
+                        batch.effect,
+                        effects.len()
+                    )
+                })?;
+                batch_effects[index] = Some(self.ensure_effect_pipelines(effect)?);
             }
             if let Some(texture) = batch.texture {
                 if !texture.is_valid() {
@@ -472,8 +606,8 @@ impl GpuRenderer {
 
         let target = [frame.size.x.max(1.0), frame.size.y.max(1.0)];
         let globals = Globals {
-            target,
-            _pad: [0.0; 2],
+            canvas: target,
+            target: [target_width as f32, target_height as f32],
         };
         self.queue
             .write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
@@ -519,6 +653,42 @@ impl GpuRenderer {
             None
         };
 
+        let (_params_buffer, params_bind_group) = if drawable {
+            let stride = self.params_stride as usize;
+            let mut data = vec![0u8; stride * frame.batches.len().max(1)];
+            for (index, batch) in frame.batches.iter().enumerate() {
+                let base = index * stride;
+                for (slot, value) in batch.params.iter().enumerate() {
+                    let offset = base + slot * 16;
+                    data[offset..offset + 4].copy_from_slice(&value.to_ne_bytes());
+                }
+            }
+            let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("phoenix-wgpu-effect-params"),
+                size: data.len() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.queue.write_buffer(&buffer, 0, &data);
+            let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("phoenix-wgpu-effect-params-bind-group"),
+                layout: &self.params_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &buffer,
+                        offset: 0,
+                        size: Some(
+                            wgpu::BufferSize::new(EFFECT_PARAMS_BYTES).expect("params size"),
+                        ),
+                    }),
+                }],
+            });
+            (Some(buffer), Some(bind_group))
+        } else {
+            (None, None)
+        };
+
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -556,10 +726,9 @@ impl GpuRenderer {
 
                 let scale_x = target_width as f32 / target[0];
                 let scale_y = target_height as f32 / target[1];
-                let mut active_pipeline: Option<usize> = None;
                 let mut scissor: Option<(u32, u32, u32, u32)> = None;
 
-                for batch in frame.batches {
+                for (batch_index, batch) in frame.batches.iter().enumerate() {
                     if batch.count == 0 {
                         continue;
                     }
@@ -568,15 +737,25 @@ impl GpuRenderer {
                         Blend::Add => 1,
                         Blend::Sub => 2,
                     };
-                    if active_pipeline != Some(pipeline_index) {
-                        pass.set_pipeline(&self.pipelines[pipeline_index]);
-                        active_pipeline = Some(pipeline_index);
-                    }
+                    let pipeline = match batch_effects[batch_index] {
+                        Some(key) => {
+                            let effect = self.effect_pipelines.get(&key).ok_or_else(|| {
+                                "wgpu backend: effect pipeline disappeared".to_owned()
+                            })?;
+                            &effect.pipelines[pipeline_index]
+                        }
+                        None => &self.pipelines[pipeline_index],
+                    };
+                    pass.set_pipeline(pipeline);
 
                     let bind_group = self
                         .texture_bind_group(batch.texture)
                         .ok_or_else(|| "wgpu backend: texture was not uploaded".to_owned())?;
                     pass.set_bind_group(1, bind_group, &[]);
+                    if let Some(params_bind_group) = &params_bind_group {
+                        let offset = (batch_index as u64 * self.params_stride) as u32;
+                        pass.set_bind_group(2, params_bind_group, &[offset]);
+                    }
 
                     let wanted_scissor =
                         batch
