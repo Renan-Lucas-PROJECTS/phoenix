@@ -20,7 +20,7 @@ and executors differ.
 
 | Target | Tier | Shell | Renderer(s) | Executor | Key constraints |
 | --- | --- | --- | --- | --- | --- |
-| Linux / Windows / macOS | 1 | SDL3 (bundled source build) | **wgpu 31** (`Vulkan`, `WgpuGl`; `Dx12` on Windows, `Metal` on macOS), headless `Software`/`Null`; planned dedicated OpenGL SDL3 renderer | `ThreadExecutor` (Rayon) | Window, input; desktop GPUs; audio for wgpu backend pending |
+| Linux / Windows / macOS | 1 | SDL3 (bundled source build) | **wgpu 31** (`Vulkan`, `WgpuGl`; `Dx12` on Windows, `Metal` on macOS), headless `Software`/`Null`; planned dedicated OpenGL SDL3 renderer | `ThreadExecutor` (Rayon) | Window, input, SDL3 audio; desktop GPUs; effects shaders pending |
 | Android | 1 | NDK / `android-activity` | Vulkan, GLES | `ThreadExecutor` or Android pool | Activity lifecycle, touch, AAudio, thermal limits |
 | Headless / CI | 1 | in-memory | Software, Null | `ThreadExecutor` or `SerialExecutor` | Deterministic captures, PPM output |
 | Linux framebuffer | 1 | `/dev/fb0` | Software | `SerialExecutor` or Rayon | No window system; input via evdev later |

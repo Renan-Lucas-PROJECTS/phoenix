@@ -18,11 +18,12 @@ consoles**, in games as well as tools, dashboards, kiosks and utilities.
 
 > **Status:** functional professional skeleton. The Vigia core has been ported
 > with its test suite, the host runs headless and Linux framebuffer, and the
-> **wgpu backend for PC** is live: an SDL3 window with a wgpu 31 renderer
-> (Vulkan/D3D12/Metal/GL), runtime renderer switching and offscreen readback for
-> tests. The `phoenix` library crate builds apps and the C ABI has a real C
-> smoke test. OpenGL-specific SDL3 renderers, effects shaders, audio for the
-> wgpu backend and console backends are on the [roadmap](docs/ROADMAP.md).
+> **wgpu backend for PC** is live: an SDL3 window, input and audio with a
+> wgpu 31 renderer (Vulkan/D3D12/Metal/GL), runtime renderer/vsync switching
+> and offscreen readback for tests. The `phoenix` library crate builds apps,
+> `phoenix-debug` provides the F1 dev overlay, and the C ABI has a real C
+> smoke test. OpenGL-specific SDL3 renderers, effects shaders and console
+> backends are on the [roadmap](docs/ROADMAP.md).
 
 ## Architecture at a glance
 
@@ -158,8 +159,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 (`phoenix::backend`) and the registry (`phoenix::backends`).
 
 Features: `gfx`, `audio`, `math3d`, `scene3d`, `text`, `ui`, `light`,
-`simd` (default via umbrella), `parallel` (default via umbrella), `headless`
-(default via umbrella), `fb`, `wgpu`. A tiny app can start with
+`simd` (default via umbrella), `parallel` (default via umbrella), `debug`
+(default via umbrella), `headless` (default via umbrella), `fb`, `wgpu`. A tiny app can start with
 `default-features = false, features = ["gfx", "headless"]`.
 
 ## Backends and renderers
@@ -213,6 +214,7 @@ phoenix-engine/
 │   ├── phoenix/             umbrella library for apps and games
 │   ├── phoenix-core/        freestanding core (no_std, no global allocator)
 │   ├── phoenix-kernels/     audited native kernels (scalar + SIMD/asm islands)
+│   ├── phoenix-debug/       F1 developer overlay (backend/renderer, fullscreen, vsync, stats)
 │   ├── phoenix-backend/     host contract: Video, Audio, AudioFactory, Kind, Renderer
 │   ├── phoenix-backends/    feature-gated backend registry and renderer catalog
 │   ├── phoenix-host/        Host, App, FrameCtx, per-frame arena, renderer switching
@@ -259,8 +261,9 @@ files to maintain.
 | `vigia-backends` | `phoenix-backends` | Ported, plus `catalog()`, `renderers(kind)`, `supports_renderer` |
 | `vigia-backend-headless` | `phoenix-backend-headless` | Ported; PNG replaced by dependency-free PPM; `Software` + `Null` renderers |
 | `vigia-backend-fb` | `phoenix-backend-fb` | Ported |
-| `platform/pc`, `sdl2`, `debug` | — | On the roadmap, to be ported on top of `phoenix-host` |
-| `backends/wgpu` | `phoenix-backend-wgpu` | Available now for PC: SDL3 window/input + wgpu 31 (Vulkan/Dx12/Metal/GL), runtime renderer switching, offscreen readback; effects shaders and audio pending |
+| `debug` (F1 dev menu, `font8x8`) | `crates/phoenix-debug` | Ported: F1 overlay on the game's `DrawList`, compiled renderer choices, actions applied by the host |
+| `platform/pc`, `sdl2` | — | On the roadmap, to be ported on top of `phoenix-host` |
+| `backends/wgpu` | `phoenix-backend-wgpu` | Available now for PC: SDL3 window/input + wgpu 31 (Vulkan/Dx12/Metal/GL), runtime renderer/vsync switching, SDL3 audio output, offscreen readback; effects shaders pending |
 | — | `phoenix` umbrella | New: one library for apps and games |
 | — | `phoenix-host` | New: portable frame loop, arena, `App`, renderer switching |
 | — | `phoenix-kernels` | New: audited native kernels (safe API, scalar reference, SIMD/asm islands) |
@@ -299,6 +302,7 @@ See [`docs/SAFETY.md`](docs/SAFETY.md) and [`docs/PORTING.md`](docs/PORTING.md).
 - [`docs/PORTING.md`](docs/PORTING.md) — how to port Phoenix to a new target.
 - [`docs/SAFETY.md`](docs/SAFETY.md) — safety rules, invariants and verification.
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — phases from PC window backends to consoles and tools.
+- [`docs/DEV_MENU.md`](docs/DEV_MENU.md) — the F1 developer overlay (`phoenix-debug`).
 - [`backends/README.md`](backends/README.md) — backend and renderer matrix.
 
 ## License

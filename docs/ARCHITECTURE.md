@@ -55,6 +55,10 @@ backend, an umbrella library crate and a stable C ABI.
   feature (re-exported as `phoenix_core::kernels`); it holds audited native
   SIMD/asm/microcode kernels behind safe signatures and never depends on the
   engine crates.
+- `phoenix-debug` is an optional umbrella dependency (feature `debug`) offering
+  the F1 developer overlay (`DevMenu`, `DevAction`, `DevStats`). It draws into
+  the game's `DrawList` and never touches backends directly; the host applies
+  the returned actions.
 - `phoenix-ffi` sits at the top and is the only crate allowed to use `unsafe`
   outside `alloc`/`mem`/`fb`/`phoenix-kernels`.
 
@@ -173,7 +177,9 @@ A backend is a crate that provides video/audio output; inside it there can be
   runtime (defaults to `&[Software]`);
 - `Video::set_renderer(renderer)` — switches without reopening the window
   (default accepts only the current renderer; multi-renderer backends override
-  it).
+  it);
+- `Video::set_vsync(on)` — optional runtime vsync toggle (default reports it
+  as unavailable; the wgpu backend reconfigures its swapchain).
 
 The registry (`phoenix-backends`) reports what was compiled:
 

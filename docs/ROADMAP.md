@@ -34,8 +34,12 @@
       roadmap guides
 - [x] `backends/wgpu` for PC: SDL3 window/input + wgpu 31 renderer
       (`Vulkan`, `WgpuGl`, plus `Dx12` on Windows and `Metal` on macOS),
-      runtime `set_renderer`, `WgpuOffscreen` RGBA8 readback, offscreen tests,
-      `wgpu` features in registry, host, umbrella and demo
+      runtime `set_renderer`/`set_vsync`, `WgpuOffscreen` RGBA8 readback,
+      offscreen tests, `wgpu` features in registry, host, umbrella and demo
+- [x] SDL3 `AudioFactory` (callback stream) for the wgpu backend
+- [x] `crates/phoenix-debug`: F1 developer overlay ported from `vigia/debug`,
+      with compiled renderer choices and host-applied actions; umbrella feature
+      `debug`
 
 ## Phase 1 — Shell × Renderer + real PC backends (next)
 
@@ -47,17 +51,17 @@
       surface presenter); wire `Sdl3 + OpenGl`, `Sdl3 + Software`
 - [ ] Register `sdl3` and `opengl` in `phoenix-backends`, `phoenix-host`,
       `phoenix` and `demo`; keep `set_renderer` switching at runtime
-- [ ] Port the F1 dev menu from `vigia/debug` to `crates/phoenix-debug`
 - [ ] Port `examples/frame.rs` and `examples/parallel.rs`
 - [ ] CI job with SDL dummy video driver + windowed smoke test for SDL3/wgpu
 - [ ] wgpu backend polish: `Effect` shaders (GLSL→WGSL/naga or WGSL effects),
-      SDL3 audio output, SDL3 gamepads and text input coverage
+      SDL3 gamepads and text input coverage
 - [ ] Port `vigia/backends/sdl2` as `backends/sdl2`
 - [ ] WebGPU (`WebGpu` renderer) on wasm/web targets
 
 ## Phase 2 — Complete audio and input
 
-- [ ] Real `AudioFactory` in the SDL3 backend (and ALSA/`cpal` alternative)
+- [x] Real `AudioFactory` in the SDL3-backed wgpu backend
+- [ ] ALSA/`cpal` alternative audio backend
 - [ ] Gamepads, relative mouse, custom cursor and input stamps in host/backends
 - [ ] Fullscreen and vsync in the host
 - [ ] Windowed integration tests for runtime renderer switching in real

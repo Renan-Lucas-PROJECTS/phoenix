@@ -105,6 +105,12 @@ pub trait Video {
             ))
         }
     }
+
+    /// Enables or disables vertical sync at runtime when the backend supports
+    /// it. The default implementation reports that it is unavailable.
+    fn set_vsync(&mut self, _on: bool) -> Result<(), String> {
+        Err("vsync switching is not supported by this backend".to_owned())
+    }
 }
 
 /// Audio callback: fill interleaved stereo `i16` samples.

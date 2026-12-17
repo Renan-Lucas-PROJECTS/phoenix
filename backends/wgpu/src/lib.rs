@@ -15,6 +15,7 @@
 //! result back as RGBA8, which keeps golden-frame tests possible in CI.
 #![allow(unsafe_code)]
 
+mod audio;
 mod renderer;
 
 use phoenix_backend::{Config, Effect, Frame, Renderer, Video};
@@ -23,6 +24,7 @@ use phoenix_core::input::{Input, Key};
 use sdl3::event::{Event, WindowEvent};
 use sdl3::keyboard::Keycode;
 
+pub use audio::{SdlAudio, SdlAudioFactory};
 pub use renderer::WgpuOffscreen;
 
 /// Graphics APIs this backend supports at runtime on the current OS.
@@ -455,6 +457,18 @@ impl Video for WgpuVideo {
         self.gpu = parts.gpu;
         self.active_renderer = parts.active_renderer;
         self.adapter_name = parts.adapter_name;
+        Ok(())
+    }
+
+    fn set_vsync(&mut self, on: bool) -> Result<(), String> {
+        self.config.vsync = on;
+        self.surface_config.present_mode = if on {
+            wgpu::PresentMode::AutoVsync
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        };
+        self.surface
+            .configure(self.gpu.device(), &self.surface_config);
         Ok(())
     }
 }

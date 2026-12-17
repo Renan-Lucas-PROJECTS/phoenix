@@ -46,6 +46,8 @@
 pub use phoenix_backend as backend;
 pub use phoenix_backends as backends;
 pub use phoenix_core::*;
+#[cfg(feature = "debug")]
+pub use phoenix_debug as debug;
 pub use phoenix_host as host;
 
 pub use phoenix_backend::{Kind, Renderer};

@@ -292,6 +292,11 @@ impl<E: Executor> Host<E> {
             .map_err(HostError::Backend)
     }
 
+    /// Enables or disables vertical sync on the open backend at runtime.
+    pub fn set_vsync(&mut self, on: bool) -> Result<(), HostError> {
+        self.video.set_vsync(on).map_err(HostError::Backend)
+    }
+
     /// Runs exactly one frame with an explicit delta (deterministic loops,
     /// tests, console/platform callbacks that already own the clock).
     pub fn step<A: App>(&mut self, app: &mut A, delta_seconds: f32) -> Result<(), HostError> {

@@ -131,10 +131,7 @@ pub fn open_audio(kind: Kind, rate: u32, mix: MixFn) -> Result<Box<dyn Audio>, S
         #[cfg(all(feature = "fb", target_os = "linux"))]
         Kind::Framebuffer => phoenix_backend_fb::FbAudioFactory::open(rate, mix),
         #[cfg(feature = "wgpu")]
-        Kind::Wgpu => {
-            let _ = (rate, mix);
-            Err("audio output is not implemented for the wgpu backend yet".to_owned())
-        }
+        Kind::Wgpu => phoenix_backend_wgpu::SdlAudioFactory::open(rate, mix),
         #[allow(unreachable_patterns)]
         other => {
             let _ = (rate, mix);

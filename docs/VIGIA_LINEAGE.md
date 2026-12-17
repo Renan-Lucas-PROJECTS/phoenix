@@ -111,8 +111,10 @@ Vigia shipped a wgpu backend; Phoenix writes a new crate,
 - `WgpuOffscreen` renders the same frames to a texture and reads back RGBA8,
   giving CI-friendly unit tests of shapes, blending and textures without a
   window;
-- `Effect` shaders and audio output are not implemented yet and return explicit
-  errors/limitations;
+- SDL3 audio (`SdlAudioFactory`) provides the callback stream for
+  `phoenix_backends::open_audio(Kind::Wgpu, ...)`; runtime vsync toggling is
+  supported through `Video::set_vsync`;
+- `Effect` shaders are not implemented yet and return explicit errors;
 - one tiny audited `unsafe` block creates the surface from SDL3 raw window
   handles; field declaration order guarantees the surface drops before the
   window. The rest of the crate is safe Rust (`unsafe_code` allowed locally).
@@ -190,6 +192,19 @@ that module and its API for compatibility, and adds a portable layer on top:
 - `apps/demo` now depends **only** on `phoenix`, proving the umbrella is
   enough for a complete app.
 
+### `crates/phoenix-debug` (ported from `vigia/debug`)
+
+- F1 overlay drawn into the game's `DrawList`, so it works on software, wgpu
+  and console renderers with no OS window or immediate-mode dependency;
+- rows: backend, renderer, fullscreen, vsync, stats, close; up/down select,
+  left/right change, Enter applies, Esc/F1 close;
+- **new:** `with_renderers(&'static [Renderer])` lets the game pass the
+  compiled renderer capabilities (`Host::supported_renderers()`), and the
+  title/help reflect Phoenix; actions (`DevAction`) are applied by the host
+  (`Host::set_renderer`, `Host::set_vsync`, `Video::set_fullscreen`);
+- exposed through the `phoenix` umbrella behind the default `debug` feature
+  (`phoenix::debug`), and wired into the Phoenix-hosted FNF game.
+
 ### `crates/phoenix-ffi` (new layer)
 
 - crate with `crate-type = ["cdylib", "staticlib", "rlib"]` and
@@ -232,7 +247,7 @@ that module and its API for compatibility, and adds a portable layer on top:
 | `platform/pc` (SDL3 + OpenGL/software + audio + screenshot) | `backends/sdl3` |
 | `backends/sdl2` | `backends/sdl2` |
 | `backends/wgpu` (old wgpu/offscreen) | superseded by `phoenix-backend-wgpu` (wgpu 31 + SDL3); effects/audio still pending |
-| `debug` (F1 dev menu, `font8x8`) | `crates/phoenix-debug` |
+| `debug` (F1 dev menu, `font8x8`) | Ported to `crates/phoenix-debug` (done) |
 | `examples/frame.rs` and `examples/parallel.rs` | Phoenix `examples/` |
 | `docs/DEV_MENU.md`, `docs/PARALLEL.md` | Phoenix docs |
 

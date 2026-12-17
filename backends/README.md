@@ -17,7 +17,7 @@ selects the renderer when opening.
 | --- | --- | --- | --- |
 | `phoenix-backend-headless` | `Headless` | `Software`, `Null` | Complete (CI, tests, demo) |
 | `phoenix-backend-fb` | `Framebuffer` | `Software` | Ported from Vigia (`/dev/fb0`) |
-| `phoenix-backend-wgpu` | `Wgpu` | `Vulkan`, `WgpuGl` (+ `Dx12` on Windows, `Metal` on macOS) | Available now for PC: SDL3 window/input + wgpu 31 + `WgpuOffscreen` readback; effects/audio pending |
+| `phoenix-backend-wgpu` | `Wgpu` | `Vulkan`, `WgpuGl` (+ `Dx12` on Windows, `Metal` on macOS) | Available now for PC: SDL3 window/input/audio + wgpu 31 + `WgpuOffscreen` readback; effects shaders pending |
 | `phoenix-backend-sdl3` (planned) | `Sdl3` | `OpenGl`, `Software` | Dedicated SDL3 OpenGL/software backend |
 | `phoenix-backend-sdl2` (planned) | `Sdl2` | `Software` | Legacy PCs |
 | `phoenix-backend-android` (planned) | `Android` | `Vulkan`, `Gles` | Mobile |
