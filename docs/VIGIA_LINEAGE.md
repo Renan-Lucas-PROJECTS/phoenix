@@ -35,6 +35,14 @@ The Vigia `Cargo.toml` features were preserved (`gfx`, `audio`, `math3d`,
 `scene3d`, `text`, `ui`, `light`, `std`, `parallel`), and the core remains
 `no_std`, allocation-free, libm-free, with `unsafe` confined to `alloc`/`mem`.
 
+One safety fix relative to Vigia's copy: `Allocator::raw_resize` now returns
+`Option<NonNull<u8>>` (the resized pointer derived from the allocator's backing
+buffer) instead of `bool`. Growing an `ArrayList` in place used to write past
+the old slice through a pointer whose provenance only covered the old length —
+undefined behavior caught by Miri. With the new contract `ArrayList` growth is
+provenance-sound and `cargo +nightly miri test -p phoenix-core
+--no-default-features` passes.
+
 ### Backend contract → `crates/phoenix-backend`
 
 Adapted from `vigia/backends/api`:

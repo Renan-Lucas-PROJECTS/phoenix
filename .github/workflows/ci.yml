@@ -27,4 +27,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@nightly
         with:
           components: miri
-      - run: cargo miri test -p phoenix-core --no-default-features
+      # `+nightly` overrides rust-toolchain.toml, which pins stable for the workspace.
+      - run: cargo +nightly miri test -p phoenix-core --no-default-features

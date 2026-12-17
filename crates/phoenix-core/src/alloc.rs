@@ -61,7 +61,17 @@ pub unsafe trait Allocator {
     /// a match ends, after dropping the session).
     fn rewind(&self, _mark: usize) {}
 
-    /// Tries to grow or shrink a block in place; `false` leaves it as is.
+    /// Tries to grow or shrink a block in place.
+    ///
+    /// Returns `Some(resized)` when the block now has `new_size` bytes at the
+    /// same address, where `resized` is valid for reads and writes of
+    /// `new_size` bytes. Returns `None` and leaves the block unchanged
+    /// otherwise.
+    ///
+    /// Implementations must return a pointer derived from their own backing
+    /// allocation, not merely echo `ptr`: callers may use the returned pointer
+    /// beyond `old_size` (after growing) and pointer provenance must cover the
+    /// new range.
     ///
     /// # Safety
     /// Same as `raw_free` for `(ptr, old_size, align)`.
@@ -71,9 +81,9 @@ pub unsafe trait Allocator {
         old_size: usize,
         new_size: usize,
         align: usize,
-    ) -> bool {
+    ) -> Option<NonNull<u8>> {
         let _ = (ptr, old_size, new_size, align);
-        false
+        None
     }
 }
 
@@ -233,10 +243,15 @@ unsafe impl Allocator for FixedBufferAllocator<'_> {
         old_size: usize,
         new_size: usize,
         _align: usize,
-    ) -> bool {
+    ) -> Option<NonNull<u8>> {
         let start = self.offset_of(ptr);
         if start + old_size != self.end.get() {
-            return new_size <= old_size;
+            if new_size > old_size {
+                return None;
+            }
+            // SAFETY: shrinking a block that is not at the top leaves it in
+            // place; `start + new_size <= start + old_size <= len`.
+            return Some(unsafe { NonNull::new_unchecked(self.base.as_ptr().add(start)) });
         }
         match start.checked_add(new_size) {
             Some(e) if e <= self.len => {
@@ -244,9 +259,12 @@ unsafe impl Allocator for FixedBufferAllocator<'_> {
                 if e > self.peak.get() {
                     self.peak.set(e);
                 }
-                true
+                // SAFETY: `start + new_size <= len`, so the pointer stays
+                // inside the backing buffer; it is derived from `self.base`
+                // so its provenance covers the new size.
+                Some(unsafe { NonNull::new_unchecked(self.base.as_ptr().add(start)) })
             }
-            _ => false,
+            _ => None,
         }
     }
 }
@@ -281,7 +299,13 @@ unsafe impl Allocator for FailingAllocator<'_> {
         // SAFETY: same block, same contract.
         unsafe { self.parent.raw_free(ptr, size, align) }
     }
-    unsafe fn raw_resize(&self, ptr: NonNull<u8>, old: usize, new: usize, align: usize) -> bool {
+    unsafe fn raw_resize(
+        &self,
+        ptr: NonNull<u8>,
+        old: usize,
+        new: usize,
+        align: usize,
+    ) -> Option<NonNull<u8>> {
         // SAFETY: same block, same contract.
         unsafe { self.parent.raw_resize(ptr, old, new, align) }
     }
@@ -331,10 +355,16 @@ unsafe impl Allocator for CountingAllocator<'_> {
         // SAFETY: same block, same contract.
         unsafe { self.parent.raw_free(ptr, size, align) }
     }
-    unsafe fn raw_resize(&self, ptr: NonNull<u8>, old: usize, new: usize, align: usize) -> bool {
+    unsafe fn raw_resize(
+        &self,
+        ptr: NonNull<u8>,
+        old: usize,
+        new: usize,
+        align: usize,
+    ) -> Option<NonNull<u8>> {
         // SAFETY: same block, same contract.
-        let ok = unsafe { self.parent.raw_resize(ptr, old, new, align) };
-        if ok {
+        let resized = unsafe { self.parent.raw_resize(ptr, old, new, align) };
+        if resized.is_some() {
             if new > old {
                 self.grow(new - old);
             } else {
@@ -342,7 +372,7 @@ unsafe impl Allocator for CountingAllocator<'_> {
                     .set(self.live_bytes.get().saturating_sub(old - new));
             }
         }
-        ok
+        resized
     }
 }
 
@@ -446,12 +476,12 @@ impl<'a, T: Copy + Default> ArrayList<'a, T> {
             let ptr = NonNull::from(&mut *self.items).cast::<u8>();
             // SAFETY: `items` came from this allocator (owner checked) and is
             // only accessed through `self`.
-            let grown = unsafe { alloc.raw_resize(ptr, old_bytes, new_bytes, align) };
-            if grown {
-                // SAFETY: the block now holds `new_cap` Ts; the new tail is
-                // written before the slice covers it.
+            if let Some(grown) = unsafe { alloc.raw_resize(ptr, old_bytes, new_bytes, align) } {
+                // SAFETY: `grown` is valid for `new_bytes` bytes (`new_cap` Ts)
+                // with provenance covering the new range. The old elements stay
+                // initialized; the new tail is written before the slice covers it.
                 unsafe {
-                    let p = ptr.cast::<T>().as_ptr();
+                    let p = grown.cast::<T>().as_ptr();
                     for i in old_cap..new_cap {
                         p.add(i).write(T::default());
                     }

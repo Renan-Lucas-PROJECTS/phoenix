@@ -31,6 +31,11 @@ exceptions are now explicit per crate.
   to be dropped.
 - `alloc_slice` returns `&mut [T]` derived from the allocator block, not from
   `&self`; the `Allocator` contract forbids two live slices over the same block.
+- `raw_resize` returns `Option<NonNull<u8>>`: on success the returned pointer
+  is derived from the allocator's backing block and is valid for `new_size`
+  bytes (provenance covers the grown range), never a bare copy of the old
+  pointer limited to the old slice. `ArrayList` relies on this when growing in
+  place; the invariant is verified by Miri (`Stacked Borrows`).
 
 ## `mem::FixedVec` invariants
 
