@@ -9,10 +9,10 @@ exceptions are now explicit per crate.
   - `phoenix-core::alloc` (explicit allocators) and `phoenix-core::mem`
     (`FixedVec`/`FixedStr` using `MaybeUninit` so large arrays are not zeroed
     on memory-constrained targets);
-  - `phoenix-backend-fb` (`/dev/fb0` ioctls/mmap, local crate `allow`);
+  - `phoenix-shell-fb` (`/dev/fb0` ioctls/mmap, local crate `allow`);
   - `phoenix-kernels` (audited native SIMD kernels; each has a safe public
     API, a scalar reference and bit-exact conformance tests);
-  - `phoenix-backend-wgpu` (one audited raw-window-handle surface creation
+  - `phoenix-renderer-wgpu` (one audited raw-window-handle surface creation
     block for SDL3 windows; the rest of the crate is safe Rust);
   - `phoenix-ffi` (C boundary: pointers, callbacks and the `DrawList` cast).
 - `unsafe_op_in_unsafe_fn` is **denied** everywhere: inside an `unsafe fn`,
@@ -82,22 +82,23 @@ exceptions are now explicit per crate.
   safe wrapper, scalar-vs-native conformance scenes, and the same audited
   island lints; inline `asm!` is forbidden in portable crates.
 
-## wgpu backend invariants (`phoenix-backend-wgpu`)
+## wgpu renderer invariants (`phoenix-renderer-wgpu`)
 
-- SDL3's `Window` is not `Send + Sync`, so wgpu's safe `create_surface` cannot
-  take it. The backend copies raw window/display handles from SDL3 in a single
-  `unsafe` block (`create_surface`) and hands them to
-  `Instance::create_surface_unsafe`.
-- `WgpuVideo` declares the `surface` field before `window`, so Rust drops the
-  surface before the SDL window; the window (and the `Sdl` context) outlives
-  every surface. `set_renderer` creates the replacement surface from the same
-  live window and clears any pending frame first.
-- Every other operation (device/queue creation, pipelines, buffers, textures,
-  offscreen readback) uses wgpu's safe API; the crate has no other `unsafe`
-  blocks, and all arguments (textures, effect ids) are validated before
-  recording commands.
+- Shells expose raw window handles (`Shell::window_handles()`) instead of
+  windowing types, so the wgpu renderer stays independent of SDL. The renderer
+  copies those handles into a single `unsafe` block (`create_surface`) and
+  hands them to `Instance::create_surface_unsafe`.
+- Lifetime contract: `Host` declares the renderer field before the shell, so
+  the renderer (and its native surface) is dropped before the window; custom
+  hosts using `with_backends_and_executor` must keep the same order. The SDL3
+  shell itself uses only the safe `sdl3` crate API.
+- `Host::set_renderer` creates the replacement renderer while the shell is
+  alive and replaces the old instance; every other operation (device/queue
+  creation, pipelines, buffers, textures, offscreen readback) uses wgpu's safe
+  API. The crate has no other `unsafe` blocks, and all arguments (textures,
+  effect ids) are validated before recording commands.
 
-## `fb` backend invariants
+## `fb` shell invariants
 
 - `FbVar`/`FbFix`/`FbBitfield` are `#[repr(C)]` and size-checked on 32/64-bit
   targets by a test.

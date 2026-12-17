@@ -1,18 +1,18 @@
-//! Phoenix Host: the portable runtime layer that ties the freestanding core to
-//! a backend and to the game's [`App`].
+//! Phoenix Host: the portable runtime layer that composes a **shell** and a
+//! **renderer** around the freestanding core and the game's [`App`]
+//! (ADR 0001).
 //!
-//! This is the new architectural layer on top of Vigia's contracts. Vigia games
-//! wrote their own frame loop; in Phoenix a game implements [`App`] once and
-//! the same code runs on every backend (headless, SDL3, Android, console)
-//! because the host owns:
-//!
-//! * the backend ([`Video`]) — opened through `phoenix-backends` or injected
-//!   directly with [`Host::with_video`] (console/Android shells);
-//! * the per-frame arena (`FixedBufferAllocator`) and the [`DrawList`];
-//! * input snapshots (`input` + `previous`), frame counter and elapsed time.
+//! * the shell ([`Shell`]) owns window/framebuffer, OS events, input polling,
+//!   fullscreen and presentation of CPU pixels;
+//! * the renderer ([`RendererInstance`]) consumes the recorded `Frame` and
+//!   draws to the shell's surface (or an offscreen target);
+//! * the host owns both — the renderer is declared before the shell so it is
+//!   dropped first, which keeps raw-window-handle GPU surfaces valid — plus
+//!   the per-frame arena, input snapshots, frame timing and the data-parallel
+//!   executor.
 //!
 //! ```no_run
-//! use phoenix_host::{App, FrameCtx, Host, HostConfig, Kind, WindowConfig};
+//! use phoenix_host::{App, FrameCtx, Host, HostConfig, ShellKind, WindowConfig};
 //! use phoenix_core::color::Color;
 //! use phoenix_core::geom::rect;
 //! use phoenix_core::gfx::DrawList;
@@ -26,7 +26,7 @@
 //!     }
 //! }
 //!
-//! let config = HostConfig::new(Kind::Headless, WindowConfig::new("Game", (320.0, 180.0)))
+//! let config = HostConfig::new(ShellKind::Headless, WindowConfig::new("Game", (320.0, 180.0)))
 //!     .with_max_frames(3);
 //! let mut host = Host::new(config).unwrap();
 //! host.run(&mut Game).unwrap();
@@ -37,8 +37,10 @@
 use std::fmt;
 use std::time::Instant;
 
-pub use phoenix_backend::{Config as WindowConfig, Effect, Kind, Renderer};
-use phoenix_backend::{Config, Video};
+use phoenix_backend::Config;
+pub use phoenix_backend::{
+    Config as WindowConfig, Effect, Renderer, RendererInstance, Shell, ShellKind,
+};
 use phoenix_core::alloc::FixedBufferAllocator;
 use phoenix_core::geom::v2;
 use phoenix_core::gfx::DrawList;
@@ -53,23 +55,24 @@ pub type DefaultExecutor = phoenix_core::parallel::ThreadExecutor;
 #[cfg(not(feature = "parallel"))]
 pub type DefaultExecutor = SerialExecutor;
 
-/// Host configuration: backend choice, window/canvas config and runtime limits.
+/// Host configuration: shell + renderer choice, window config and runtime limits.
 #[derive(Clone, Debug)]
 pub struct HostConfig {
-    pub backend: Kind,
-    /// Renderer override; `None` picks the backend's preferred renderer.
+    /// Window/framebuffer/headless shell to open.
+    pub shell: ShellKind,
+    /// Renderer override; `None` picks the shell's default compatible renderer.
     pub renderer: Option<Renderer>,
     pub window: Config,
     /// Size of the per-frame arena in bytes (default: 4 MiB).
     pub arena_bytes: usize,
-    /// Stop after this many frames (`None` = run until the backend asks to quit).
+    /// Stop after this many frames (`None` = run until the shell asks to quit).
     pub max_frames: Option<u64>,
 }
 
 impl HostConfig {
-    pub fn new(backend: Kind, window: Config) -> Self {
+    pub fn new(shell: ShellKind, window: Config) -> Self {
         HostConfig {
-            backend,
+            shell,
             renderer: None,
             window,
             arena_bytes: 4 << 20,
@@ -96,7 +99,8 @@ impl HostConfig {
 /// Errors raised by the host runtime.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostError {
-    /// The backend failed to open, render or present.
+    /// The shell or renderer failed to open, render or present, or the pair is
+    /// not compatible/compiled in.
     Backend(String),
     /// The host or window configuration is invalid.
     InvalidConfig(&'static str),
@@ -133,7 +137,8 @@ pub struct FrameCtx<'a> {
     pub frame: u64,
 }
 
-/// A Phoenix game/app. Implement these two methods once and run on any backend.
+/// A Phoenix game/app. Implement these two methods once and run on any
+/// compatible shell + renderer combination.
 pub trait App {
     /// Advances simulation state for this frame.
     fn update(&mut self, ctx: &FrameCtx<'_>);
@@ -147,10 +152,13 @@ pub trait App {
     }
 }
 
-/// Owns the backend, input snapshots, per-frame arena, frame timing and the
+/// Owns the renderer, shell, input snapshots, per-frame arena, timing and the
 /// data-parallel executor (`E`).
 pub struct Host<E: Executor = DefaultExecutor> {
-    video: Box<dyn Video>,
+    // Drop order matters: the renderer may hold a native surface created from
+    // the shell's window handles, so it must be dropped before the shell.
+    renderer: Box<dyn RendererInstance>,
+    shell: Box<dyn Shell>,
     config: HostConfig,
     input: Input,
     previous: Input,
@@ -162,40 +170,77 @@ pub struct Host<E: Executor = DefaultExecutor> {
 }
 
 impl Host<DefaultExecutor> {
-    /// Opens the configured backend through the `phoenix-backends` registry.
+    /// Opens the configured shell and renderer through the `phoenix-backends`
+    /// registry and composes them.
     pub fn new(config: HostConfig) -> Result<Self, HostError> {
         if config.arena_bytes == 0 {
             return Err(HostError::InvalidConfig(
                 "arena_bytes must be greater than zero",
             ));
         }
-        let video = match config.renderer {
-            Some(renderer) => {
-                phoenix_backends::open_video_with(config.backend, renderer, &config.window)?
-            }
-            None => phoenix_backends::open_video(config.backend, &config.window)?,
-        };
-        Ok(Host::with_video(video, config))
+        let shell = phoenix_backends::open_shell(config.shell, &config.window)?;
+        Host::with_shell(shell, config)
     }
 
-    /// Builds a host around an already-open backend using the default executor.
+    /// Builds a host around an already-open shell, opening a compatible
+    /// renderer through the registry.
     ///
     /// This is the integration point for platform shells that construct their
-    /// backend directly (Android activity, console main loop, tests).
-    pub fn with_video(video: Box<dyn Video>, config: HostConfig) -> Self {
-        Host::with_video_and_executor(video, config, DefaultExecutor::default())
+    /// shell directly (Android activity, console main loop, tests).
+    pub fn with_shell(shell: Box<dyn Shell>, config: HostConfig) -> Result<Self, HostError> {
+        if config.arena_bytes == 0 {
+            return Err(HostError::InvalidConfig(
+                "arena_bytes must be greater than zero",
+            ));
+        }
+        let renderer_kind = config
+            .renderer
+            .unwrap_or_else(|| phoenix_backends::default_renderer(config.shell));
+        let renderer = phoenix_backends::open_renderer(
+            config.shell,
+            renderer_kind,
+            shell.as_ref(),
+            &config.window,
+        )
+        .map_err(HostError::Backend)?;
+        Ok(Host::with_backends_and_executor(
+            shell,
+            renderer,
+            config,
+            DefaultExecutor::default(),
+        ))
     }
 }
 
 impl<E: Executor> Host<E> {
-    /// Builds a host around an already-open backend and a custom executor.
+    /// Builds a host from an already-open shell and renderer using the default
+    /// executor. Useful for tests and custom platforms that inject their own
+    /// implementations of both contracts.
+    pub fn with_backends(
+        shell: Box<dyn Shell>,
+        renderer: Box<dyn RendererInstance>,
+        config: HostConfig,
+    ) -> Self
+    where
+        E: Default,
+    {
+        Host::with_backends_and_executor(shell, renderer, config, E::default())
+    }
+
+    /// Builds a host from an already-open shell, renderer and custom executor.
     ///
-    /// Console and Android shells use this to inject their own scheduler
-    /// (for example a Cell PPE/SPE executor or a single-threaded PS2 one).
-    pub fn with_video_and_executor(video: Box<dyn Video>, config: HostConfig, executor: E) -> Self {
+    /// The caller must keep `shell` alive at least as long as `renderer`; the
+    /// host stores both and drops the renderer first.
+    pub fn with_backends_and_executor(
+        shell: Box<dyn Shell>,
+        renderer: Box<dyn RendererInstance>,
+        config: HostConfig,
+        executor: E,
+    ) -> Self {
         let arena = vec![0u8; config.arena_bytes.max(1)];
         Host {
-            video,
+            renderer,
+            shell,
             config,
             input: Input::default(),
             previous: Input::default(),
@@ -205,6 +250,16 @@ impl<E: Executor> Host<E> {
             elapsed: 0.0,
             running: true,
         }
+    }
+
+    /// The shell (window/framebuffer/headless) currently owned by the host.
+    pub fn shell(&self) -> &dyn Shell {
+        self.shell.as_ref()
+    }
+
+    /// Mutable access to the shell (fullscreen, title, ...).
+    pub fn shell_mut(&mut self) -> &mut dyn Shell {
+        self.shell.as_mut()
     }
 
     /// Executor used for data-parallel work on this host.
@@ -244,32 +299,24 @@ impl<E: Executor> Host<E> {
         &mut self.input
     }
 
-    pub fn video(&self) -> &dyn Video {
-        self.video.as_ref()
-    }
-
-    pub fn video_mut(&mut self) -> &mut dyn Video {
-        self.video.as_mut()
-    }
-
-    /// Reads the last rendered frame back, when the backend supports it.
+    /// Reads the last rendered frame back, when the renderer supports capture.
     pub fn capture(&mut self) -> Option<(Vec<u32>, u32, u32)> {
-        self.video.capture()
+        self.renderer.capture()
     }
 
-    /// Renderer currently in use by the backend.
+    /// Renderer API currently in use by the renderer instance.
     pub fn renderer(&self) -> Renderer {
-        self.video.renderer()
+        self.renderer.renderer()
     }
 
-    /// Renderers the open backend supports at runtime.
+    /// Renderers compatible with the configured shell in this binary.
     pub fn supported_renderers(&self) -> &'static [Renderer] {
-        self.video.supported_renderers()
+        phoenix_backends::renderers_for(self.config.shell)
     }
 
-    /// Switches the backend renderer at runtime (for example OpenGL ←→
-    /// Software, or Software ←→ Null on headless). Returns an error and keeps
-    /// the current renderer when the backend does not support `renderer`.
+    /// Replaces the renderer instance at runtime, keeping the shell/window.
+    /// Returns an error and keeps the current renderer when the requested
+    /// renderer is not compatible or fails to initialize.
     pub fn set_renderer(&mut self, renderer: Renderer) -> Result<(), HostError> {
         if !self.supported_renderers().contains(&renderer) {
             let supported: Vec<&'static str> = self
@@ -283,18 +330,25 @@ impl<E: Executor> Host<E> {
                 supported.join(", ")
             };
             return Err(HostError::Backend(format!(
-                "renderer {renderer} is not supported by backend {} (supported: {supported})",
-                self.config.backend
+                "renderer {renderer} is not supported by shell {} (supported: {supported})",
+                self.config.shell
             )));
         }
-        self.video
-            .set_renderer(renderer)
-            .map_err(HostError::Backend)
+        let new_renderer = phoenix_backends::open_renderer(
+            self.config.shell,
+            renderer,
+            self.shell.as_ref(),
+            &self.config.window,
+        )
+        .map_err(HostError::Backend)?;
+        self.renderer = new_renderer;
+        self.config.renderer = Some(renderer);
+        Ok(())
     }
 
-    /// Enables or disables vertical sync on the open backend at runtime.
+    /// Enables or disables vertical sync on the current renderer at runtime.
     pub fn set_vsync(&mut self, on: bool) -> Result<(), HostError> {
-        self.video.set_vsync(on).map_err(HostError::Backend)
+        self.renderer.set_vsync(on).map_err(HostError::Backend)
     }
 
     /// Runs exactly one frame with an explicit delta (deterministic loops,
@@ -309,10 +363,10 @@ impl<E: Executor> Host<E> {
             0.0
         };
 
-        // Backends mutate `input` in place (held keys stay set); `previous`
-        // keeps the snapshot taken at the end of the last frame, like the
+        // Shells mutate `input` in place (held keys stay set); `previous` keeps
+        // the snapshot taken at the end of the last frame, like the
         // `before = input` step in Vigia's game loops.
-        self.video.poll(&mut self.input);
+        self.shell.poll(&mut self.input);
         if self.input.quit_requested {
             self.running = false;
             return Ok(());
@@ -332,8 +386,12 @@ impl<E: Executor> Host<E> {
         let mut dl = DrawList::new(&fba, v2(logical.0, logical.1));
         app.draw(&mut dl, &ctx);
         let frame = dl.frame();
-        self.video.render(&frame, app.effects())?;
-        self.video.present()?;
+        self.renderer
+            .render(self.shell.as_mut(), &frame, app.effects())
+            .map_err(HostError::Backend)?;
+        self.renderer
+            .present(self.shell.as_mut())
+            .map_err(HostError::Backend)?;
 
         self.frame += 1;
         self.elapsed += delta_seconds;
@@ -388,8 +446,11 @@ mod tests {
     }
 
     fn headless_config(size: f32) -> HostConfig {
-        HostConfig::new(Kind::Headless, WindowConfig::new("host-test", (size, size)))
-            .with_arena_bytes(1 << 14)
+        HostConfig::new(
+            ShellKind::Headless,
+            WindowConfig::new("host-test", (size, size)),
+        )
+        .with_arena_bytes(1 << 14)
     }
 
     #[test]
@@ -427,10 +488,8 @@ mod tests {
             pressed: Vec::new(),
         };
 
-        // Frame 0: press starts being held -> edge detected once.
         host.input_mut().keys[Key::Space as usize] = true;
         host.step(&mut app, 1.0 / 60.0).expect("frame 0");
-        // Frame 1: still held -> no new edge.
         host.step(&mut app, 1.0 / 60.0).expect("frame 1");
 
         assert_eq!(app.pressed, vec![true, false]);
@@ -474,7 +533,7 @@ mod tests {
 
         let error = host
             .set_renderer(Renderer::Vulkan)
-            .expect_err("vulkan is rejected");
+            .expect_err("vulkan is rejected by headless shell");
         assert!(
             matches!(error, HostError::Backend(_)),
             "unexpected: {error:?}"
@@ -497,5 +556,11 @@ mod tests {
                 "arena_bytes must be greater than zero"
             ))
         );
+    }
+
+    #[test]
+    fn set_vsync_reports_unsupported_on_headless_software() {
+        let mut host = Host::new(headless_config(8.0)).expect("headless host");
+        assert!(host.set_vsync(false).is_err());
     }
 }

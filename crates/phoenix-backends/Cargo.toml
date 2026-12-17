@@ -1,6 +1,6 @@
 [package]
 name = "phoenix-backends"
-description = "Phoenix runtime backend registry: compile-time selected backends behind one factory"
+description = "Phoenix runtime registry: independent shell and renderer catalogs composed by the host"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,15 +10,24 @@ publish.workspace = true
 
 [features]
 default = ["headless"]
-headless = ["dep:phoenix-backend-headless"]
-fb = ["dep:phoenix-backend-fb"]
-wgpu = ["dep:phoenix-backend-wgpu"]
+# Granular building blocks:
+shell-headless = ["dep:phoenix-shell-headless"]
+shell-fb = ["dep:phoenix-shell-fb"]
+shell-sdl3 = ["dep:phoenix-shell-sdl3"]
+renderer-software = ["dep:phoenix-renderer-software"]
+renderer-wgpu = ["dep:phoenix-renderer-wgpu"]
+# Convenience combinations used by the host, umbrella and demo:
+headless = ["shell-headless", "renderer-software"]
+fb = ["shell-fb", "renderer-software"]
+wgpu = ["shell-sdl3", "renderer-wgpu"]
 
 [dependencies]
 phoenix-backend = { workspace = true }
-phoenix-backend-headless = { workspace = true, optional = true }
-phoenix-backend-fb = { workspace = true, optional = true }
-phoenix-backend-wgpu = { workspace = true, optional = true }
+phoenix-shell-headless = { workspace = true, optional = true }
+phoenix-shell-fb = { workspace = true, optional = true }
+phoenix-shell-sdl3 = { workspace = true, optional = true }
+phoenix-renderer-software = { workspace = true, optional = true }
+phoenix-renderer-wgpu = { workspace = true, optional = true }
 
 [lints]
 workspace = true

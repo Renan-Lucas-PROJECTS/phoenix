@@ -1,11 +1,12 @@
 //! Phoenix Demo: the smallest possible application built **only** on the
 //! `phoenix` library crate (the same crate any app or game depends on).
 //!
-//! Default run uses the headless backend (deterministic, 3 frames) and writes
-//! `target/demo.ppm`. Try another compiled backend with:
+//! Default run uses the headless shell + software renderer (deterministic,
+//! 3 frames) and writes `target/demo.ppm`. Try another compiled shell with:
 //!
 //! ```text
 //! cargo run -p phoenix-demo --features fb -- fb
+//! cargo run -p phoenix-demo --features wgpu -- sdl3 60
 //! ```
 
 use std::io::Write;
@@ -26,7 +27,7 @@ impl App for DemoApp {
         self.frames.push(ctx.frame);
         if ctx.input.key_pressed(ctx.previous, Key::Escape) {
             // A real app would change its own state here; the host stops on
-            // `input.quit_requested` coming from the backend.
+            // `input.quit_requested` coming from the shell.
         }
     }
 
@@ -65,7 +66,7 @@ fn write_ppm(path: &Path, px: &[u32], w: u32, h: u32) -> std::io::Result<()> {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let kind: Kind = args
+    let shell_kind: ShellKind = args
         .next()
         .unwrap_or_else(|| "headless".to_owned())
         .parse()?;
@@ -76,10 +77,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     window.width = 960;
     window.height = 540;
 
-    let mut config = HostConfig::new(kind, window).with_arena_bytes(1 << 20);
+    let mut config = HostConfig::new(shell_kind, window).with_arena_bytes(1 << 20);
     let max_frames = match frames {
         Some(count) => Some(count),
-        None if kind == Kind::Headless => Some(3),
+        None if shell_kind == ShellKind::Headless => Some(3),
         None => None,
     };
     if let Some(count) = max_frames {
@@ -90,15 +91,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut app = DemoApp::default();
 
     println!(
-        "Phoenix {} | backend={} ({}) | canvas={:?}",
+        "Phoenix {} | shell={} ({}) | surface={:?}",
         env!("CARGO_PKG_VERSION"),
-        kind,
-        host.video().title(),
-        host.video().size()
+        shell_kind,
+        host.shell().title(),
+        host.shell().size()
     );
-    for info in backends::catalog() {
-        let renderers: Vec<&str> = info.renderers.iter().map(|r| r.id()).collect();
-        println!("  backend {} -> renderers {renderers:?}", info.kind);
+    for entry in backends::catalog() {
+        let renderers: Vec<&str> = entry.renderers.iter().map(|r| r.id()).collect();
+        println!("  shell {} -> renderers {renderers:?}", entry.shell);
     }
     let supported: Vec<&str> = host
         .supported_renderers()

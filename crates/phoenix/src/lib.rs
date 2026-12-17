@@ -12,9 +12,9 @@
 //!   layers (`features = ["gfx", "audio", "ui", ...]`);
 //! * [`Host`], [`App`] and [`FrameCtx`] — portable frame loop with arena per
 //!   frame and renderer switching ([`Host::set_renderer`]);
-//! * [`backend`] — the small `Video`/`Audio` contract;
-//! * [`backends`] — the compiled backend registry (`available()`,
-//!   `catalog()`, `renderers(kind)`, `open_video()`).
+//! * [`backend`] — the `Shell` / `RendererInstance` / `Audio` contracts;
+//! * [`backends`] — the compiled registry (`shells()`, `catalog()`,
+//!   `renderers_for(shell)`, `open_shell()`, `open_renderer()`).
 //!
 //! This is not game-only: an app is any type implementing [`App`] (a drawing
 //! tool, a dashboard, a kiosk UI, an audio utility, a game...). For other
@@ -35,7 +35,7 @@
 //! }
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! let config = HostConfig::new(Kind::Headless, WindowConfig::new("My App", (320.0, 180.0)))
+//! let config = HostConfig::new(ShellKind::Headless, WindowConfig::new("My App", (320.0, 180.0)))
 //!     .with_max_frames(3);
 //! let mut host = Host::new(config)?;
 //! host.run(&mut MyApp)?;
@@ -50,7 +50,7 @@ pub use phoenix_core::*;
 pub use phoenix_debug as debug;
 pub use phoenix_host as host;
 
-pub use phoenix_backend::{Kind, Renderer};
+pub use phoenix_backend::{Renderer, ShellKind};
 pub use phoenix_core::jobs::{Executor, SerialExecutor};
 pub use phoenix_host::{App, FrameCtx, Host, HostConfig, HostError, WindowConfig};
 
@@ -62,7 +62,7 @@ pub use phoenix_host::{App, FrameCtx, Host, HostConfig, HostError, WindowConfig}
 /// let _ = rect(0.0, 0.0, 16.0, 16.0);
 /// ```
 pub mod prelude {
-    pub use crate::backend::{Config, Kind, Renderer, Video};
+    pub use crate::backend::{Config, Renderer, RendererInstance, Shell, ShellKind};
     pub use crate::host::{App, FrameCtx, Host, HostConfig, WindowConfig};
     pub use phoenix_core::color::{rgb, rgba, Color};
     pub use phoenix_core::geom::{rect, v2};

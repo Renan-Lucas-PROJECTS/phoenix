@@ -1,30 +1,35 @@
-//! The tiny contract every Phoenix backend implements.
+//! The two orthogonal contracts every Phoenix host composes (ADR 0001).
 //!
-//! Derived from Vigia's `vigia-backend`: a backend is a **video output**
-//! ([`Video`]) and/or an **audio device** ([`Audio`]). Input is part of
-//! [`Video::poll`] because it comes from the same window/event source. Nothing
-//! here knows about SDL, wgpu, fbdev, Android or a console SDK: adding a
-//! backend is implementing these methods in a new crate.
+//! * [`Shell`] — window/framebuffer ownership, OS events, input polling,
+//!   fullscreen, presentation of CPU pixels and raw window handles for GPU
+//!   renderers. Examples: `Headless`, `Framebuffer`, `Sdl3`, `Android`, `PS2`.
+//! * [`RendererInstance`] — consumes recorded work (`Frame`, `Effect`s) and
+//!   draws into a surface or offscreen target. Examples: `Software`, `Null`,
+//!   `Vulkan`/`WgpuGl`/`Dx12`/`Metal` (wgpu), `OpenGl`, `Gnm`, `Nvn`.
+//!
+//! The shell and renderer are chosen independently and combined by the host:
 //!
 //! ```text
-//! game -> DrawList -> Frame -> dyn Video::render -> backend
-//!                   input::Input <- dyn Video::poll
-//!                   Mixer -> dyn Audio
+//! HostConfig { shell: ShellKind::Sdl3, renderer: Some(Renderer::Vulkan), .. }
+//!     -> Shell::poll(input) -> App::update/draw -> DrawList -> Frame
+//!     -> RendererInstance::render(shell, frame, effects) -> present
 //! ```
 //!
-//! The core stays `no_std`; this crate is the host-side boundary.
+//! The core stays `no_std`; this crate is the host-side boundary. Audio is a
+//! separate [`Audio`]/[`AudioFactory`] contract opened through the registry.
 
 pub use phoenix_core;
 pub use phoenix_core::gfx::{Effect, Frame};
 pub use phoenix_core::input::Input;
+pub use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 
 use std::fmt;
 
-/// Window / output configuration shared by every video backend.
+/// Window / output configuration shared by every shell.
 #[derive(Clone, Debug)]
 pub struct Config {
     pub title: String,
-    /// Initial window size (backend may ignore for headless/fb/console).
+    /// Initial window size in pixels (shells may ignore it, e.g. headless/fb).
     pub width: u32,
     pub height: u32,
     /// Logical canvas the game draws into (e.g. 320x240 or 1280x720).
@@ -55,61 +60,81 @@ impl Default for Config {
     }
 }
 
-/// A window/display that consumes a finished [`Frame`].
-pub trait Video {
+/// Raw window/display handles exposed by a windowed shell so GPU renderers can
+/// create a surface without knowing the windowing library.
+#[derive(Clone, Copy, Debug)]
+pub struct WindowHandles {
+    pub window: RawWindowHandle,
+    pub display: RawDisplayHandle,
+}
+
+/// A window, framebuffer or headless output: OS lifecycle and input only.
+///
+/// The shell owns the surface/presentation side; rendering is delegated to a
+/// [`RendererInstance`]. The host guarantees the shell outlives the renderer
+/// attached to it (renderer fields are dropped first), which is the safety
+/// contract required by GPU renderers holding a native surface.
+pub trait Shell {
+    /// Shell identity, for diagnostics, catalog and the dev menu.
+    fn kind(&self) -> ShellKind;
+
     /// Drains OS events into `input` (keys, pads, mouse, quit).
     fn poll(&mut self, input: &mut Input);
 
-    /// Draws one frame into the backend's internal target.
-    fn render(&mut self, frame: &Frame<'_, '_>, effects: &[Effect]) -> Result<(), String>;
-
-    /// Presents the last rendered frame.
-    fn present(&mut self) -> Result<(), String>;
-
-    /// Drawable size in pixels (may differ from the logical canvas).
+    /// Drawable size in pixels (window backing size or framebuffer size).
     fn size(&self) -> (u32, u32);
 
+    /// Window/canvas title.
+    fn title(&self) -> &str;
+
+    /// Switches fullscreen when the shell supports it.
     fn set_fullscreen(&mut self, _on: bool) -> Result<(), String> {
-        Ok(())
+        Err("fullscreen is not supported by this shell".to_owned())
     }
 
-    fn title(&self) -> &str {
-        ""
-    }
-
-    /// Reads the last frame back as 0xAARRGGBB pixels (headless captures).
-    fn capture(&mut self) -> Option<(Vec<u32>, u32, u32)> {
+    /// Raw window/display handles for GPU renderers; `None` for headless,
+    /// framebuffer and console shells without a desktop window.
+    fn window_handles(&self) -> Option<WindowHandles> {
         None
     }
 
-    /// Renderer this backend is currently using.
-    fn renderer(&self) -> Renderer {
-        Renderer::Software
+    /// Presents a finished CPU framebuffer (used by the software/Null
+    /// renderers). Shells without a CPU presenter return an error.
+    fn present_pixels(&mut self, _pixels: &[u32], _width: u32, _height: u32) -> Result<(), String> {
+        Err("software presentation is not supported by this shell".to_owned())
+    }
+}
+
+/// A renderer instance attached to a shell (or to an offscreen target).
+///
+/// One renderer implementation can expose several APIs: the wgpu renderer
+/// reports `Vulkan`/`WgpuGl`/`Dx12`/`Metal` depending on the adapter it got.
+pub trait RendererInstance {
+    /// Graphics API this instance is currently using.
+    fn renderer(&self) -> Renderer;
+
+    /// Draws one frame. CPU renderers present their pixels to `shell` here;
+    /// GPU renderers record the frame and present it in [`present`](Self::present).
+    fn render(
+        &mut self,
+        shell: &mut dyn Shell,
+        frame: &Frame<'_, '_>,
+        effects: &[Effect],
+    ) -> Result<(), String>;
+
+    /// Presents the last rendered frame (swapchain present; no-op on CPU).
+    fn present(&mut self, _shell: &mut dyn Shell) -> Result<(), String> {
+        Ok(())
     }
 
-    /// Renderers this backend supports at runtime. Backends with more than one
-    /// renderer (for example SDL3 with OpenGL + Software, or wgpu with
-    /// Vulkan/D3D12/Metal) override this and [`Video::set_renderer`].
-    fn supported_renderers(&self) -> &'static [Renderer] {
-        &[Renderer::Software]
-    }
-
-    /// Switches renderer at runtime without reopening the window. The default
-    /// implementation only accepts the renderer already in use.
-    fn set_renderer(&mut self, renderer: Renderer) -> Result<(), String> {
-        if renderer == self.renderer() {
-            Ok(())
-        } else {
-            Err(format!(
-                "renderer {renderer} is not supported by this backend"
-            ))
-        }
-    }
-
-    /// Enables or disables vertical sync at runtime when the backend supports
-    /// it. The default implementation reports that it is unavailable.
+    /// Enables or disables vertical sync at runtime when the renderer supports it.
     fn set_vsync(&mut self, _on: bool) -> Result<(), String> {
-        Err("vsync switching is not supported by this backend".to_owned())
+        Err("vsync switching is not supported by this renderer".to_owned())
+    }
+
+    /// Reads the last frame back as `0xAARRGGBB` pixels (software renderers).
+    fn capture(&mut self) -> Option<(Vec<u32>, u32, u32)> {
+        None
     }
 }
 
@@ -126,12 +151,12 @@ pub trait Audio {
     }
 }
 
-/// Opens audio devices of one backend kind.
+/// Opens audio devices for one shell kind.
 pub trait AudioFactory {
     fn open(rate: u32, mix: MixFn) -> Result<Box<dyn Audio>, String>;
 }
 
-/// Graphics API inside a window backend.
+/// Graphics API / renderer identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Renderer {
     OpenGl,
@@ -145,6 +170,10 @@ pub enum Renderer {
     /// Discards draw commands (only clears the target). Useful for logic/audio
     /// tests and benchmarks that do not need pixels.
     Null,
+    /// PlayStation 2 Graphics Synthesizer.
+    Gs,
+    /// PlayStation 3 RSX.
+    Rsx,
     /// PlayStation 5 GNM (proprietary SDK, under NDA).
     Gnm,
     /// Nintendo Switch NVN (proprietary SDK, under NDA).
@@ -163,6 +192,8 @@ impl Renderer {
             Renderer::WgpuGl => "wgpu-gl",
             Renderer::WebGpu => "webgpu",
             Renderer::Null => "null",
+            Renderer::Gs => "gs",
+            Renderer::Rsx => "rsx",
             Renderer::Gnm => "gnm",
             Renderer::Nvn => "nvn",
         }
@@ -188,6 +219,8 @@ impl core::str::FromStr for Renderer {
             "wgpu-gl" | "wgpu_gl" => Ok(Renderer::WgpuGl),
             "webgpu" | "wgpu" => Ok(Renderer::WebGpu),
             "null" | "none" => Ok(Renderer::Null),
+            "gs" | "gif" => Ok(Renderer::Gs),
+            "rsx" | "ps3" => Ok(Renderer::Rsx),
             "gnm" | "gnmx" => Ok(Renderer::Gnm),
             "nvn" => Ok(Renderer::Nvn),
             other => Err(format!("unknown renderer {other:?}")),
@@ -195,99 +228,126 @@ impl core::str::FromStr for Renderer {
     }
 }
 
-/// Backend identity, for CLI selection and diagnostics.
+/// Shell (platform/window/surface) identity.
 ///
-/// The catalog includes the planned Phoenix targets (`Android`, `Ps5`,
-/// `Switch`, `Xbox`) so tools such as the dev menu can list them before their
-/// backend crates exist; the registry reports "not compiled in" until then.
+/// The catalog includes planned Phoenix targets so tools can list them before
+/// their shell crates exist; the registry reports "not compiled in" until then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Kind {
+pub enum ShellKind {
     Sdl3,
     Sdl2,
-    Wgpu,
-    Framebuffer,
     Headless,
+    Framebuffer,
+    Win32,
+    X11,
+    Wayland,
     Android,
+    Ps2,
+    Ps3,
     Ps5,
     Switch,
     Xbox,
 }
 
-impl Kind {
-    /// Full catalog used by the dev menu (compile-time availability is
-    /// checked by the registry; unavailable ones can still be listed).
-    pub const ALL: &'static [Kind] = &[
-        Kind::Sdl3,
-        Kind::Sdl2,
-        Kind::Wgpu,
-        Kind::Framebuffer,
-        Kind::Headless,
-        Kind::Android,
-        Kind::Ps5,
-        Kind::Switch,
-        Kind::Xbox,
+impl ShellKind {
+    /// Full catalog used by menus/tools (availability comes from the registry).
+    pub const ALL: &'static [ShellKind] = &[
+        ShellKind::Sdl3,
+        ShellKind::Sdl2,
+        ShellKind::Headless,
+        ShellKind::Framebuffer,
+        ShellKind::Win32,
+        ShellKind::X11,
+        ShellKind::Wayland,
+        ShellKind::Android,
+        ShellKind::Ps2,
+        ShellKind::Ps3,
+        ShellKind::Ps5,
+        ShellKind::Switch,
+        ShellKind::Xbox,
     ];
 
-    /// Graphics APIs this backend can implement, in preference order.
-    ///
-    /// This is the *planned catalog* used by menus and tools. To know what a
-    /// compiled binary supports, ask the registry:
-    /// `phoenix_backends::renderers(kind)` / `phoenix_backends::supports_renderer`.
+    /// Planned renderers for this shell, in preference order. This is the
+    /// static catalog; the registry (`phoenix_backends::renderers_for`) tells
+    /// what is actually compiled and compatible.
     pub const fn renderers(self) -> &'static [Renderer] {
         match self {
-            Kind::Sdl3 => &[Renderer::OpenGl, Renderer::Software],
-            Kind::Sdl2 => &[Renderer::Software],
-            Kind::Wgpu => &[
+            ShellKind::Sdl3 => &[
                 Renderer::Vulkan,
-                Renderer::Dx12,
-                Renderer::Metal,
+                Renderer::OpenGl,
+                Renderer::Gles,
                 Renderer::WgpuGl,
-                Renderer::WebGpu,
+                Renderer::Software,
             ],
-            Kind::Framebuffer => &[Renderer::Software],
-            Kind::Headless => &[Renderer::Software, Renderer::Null],
-            Kind::Android => &[Renderer::Vulkan, Renderer::Gles],
-            Kind::Ps5 => &[Renderer::Gnm],
-            Kind::Switch => &[Renderer::Nvn],
-            Kind::Xbox => &[Renderer::Dx12],
+            ShellKind::Sdl2 => &[Renderer::OpenGl, Renderer::Software],
+            ShellKind::Headless => &[Renderer::Software, Renderer::Null],
+            ShellKind::Framebuffer => &[Renderer::Software],
+            ShellKind::Win32 => &[
+                Renderer::Dx12,
+                Renderer::Vulkan,
+                Renderer::OpenGl,
+                Renderer::WgpuGl,
+                Renderer::Software,
+            ],
+            ShellKind::X11 | ShellKind::Wayland => &[
+                Renderer::Vulkan,
+                Renderer::OpenGl,
+                Renderer::Gles,
+                Renderer::WgpuGl,
+                Renderer::Software,
+            ],
+            ShellKind::Android => &[Renderer::Vulkan, Renderer::Gles],
+            ShellKind::Ps2 => &[Renderer::Gs, Renderer::Software],
+            ShellKind::Ps3 => &[Renderer::Rsx, Renderer::Software],
+            ShellKind::Ps5 => &[Renderer::Gnm],
+            ShellKind::Switch => &[Renderer::Nvn],
+            ShellKind::Xbox => &[Renderer::Dx12],
         }
     }
 
     pub const fn id(self) -> &'static str {
         match self {
-            Kind::Sdl3 => "sdl3",
-            Kind::Sdl2 => "sdl2",
-            Kind::Wgpu => "wgpu",
-            Kind::Framebuffer => "fb",
-            Kind::Headless => "headless",
-            Kind::Android => "android",
-            Kind::Ps5 => "ps5",
-            Kind::Switch => "switch",
-            Kind::Xbox => "xbox",
+            ShellKind::Sdl3 => "sdl3",
+            ShellKind::Sdl2 => "sdl2",
+            ShellKind::Headless => "headless",
+            ShellKind::Framebuffer => "fb",
+            ShellKind::Win32 => "win32",
+            ShellKind::X11 => "x11",
+            ShellKind::Wayland => "wayland",
+            ShellKind::Android => "android",
+            ShellKind::Ps2 => "ps2",
+            ShellKind::Ps3 => "ps3",
+            ShellKind::Ps5 => "ps5",
+            ShellKind::Switch => "switch",
+            ShellKind::Xbox => "xbox",
         }
     }
 }
 
-impl fmt::Display for Kind {
+impl fmt::Display for ShellKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.id())
     }
 }
 
-impl core::str::FromStr for Kind {
+impl core::str::FromStr for ShellKind {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_ascii_lowercase().as_str() {
-            "sdl3" | "sdl" => Ok(Kind::Sdl3),
-            "sdl2" => Ok(Kind::Sdl2),
-            "wgpu" | "gpu" => Ok(Kind::Wgpu),
-            "fb" | "framebuffer" | "fbdev" => Ok(Kind::Framebuffer),
-            "headless" | "null" => Ok(Kind::Headless),
-            "android" => Ok(Kind::Android),
-            "ps5" | "playstation" => Ok(Kind::Ps5),
-            "switch" | "nintendo" => Ok(Kind::Switch),
-            "xbox" | "xbox-series" => Ok(Kind::Xbox),
-            other => Err(format!("unknown backend {other:?}")),
+            "sdl3" | "sdl" => Ok(ShellKind::Sdl3),
+            "sdl2" => Ok(ShellKind::Sdl2),
+            "headless" | "null" => Ok(ShellKind::Headless),
+            "fb" | "framebuffer" | "fbdev" => Ok(ShellKind::Framebuffer),
+            "win32" | "windows" => Ok(ShellKind::Win32),
+            "x11" => Ok(ShellKind::X11),
+            "wayland" => Ok(ShellKind::Wayland),
+            "android" => Ok(ShellKind::Android),
+            "ps2" | "playstation2" => Ok(ShellKind::Ps2),
+            "ps3" | "playstation3" => Ok(ShellKind::Ps3),
+            "ps5" | "playstation" => Ok(ShellKind::Ps5),
+            "switch" | "nintendo" => Ok(ShellKind::Switch),
+            "xbox" | "xbox-series" => Ok(ShellKind::Xbox),
+            other => Err(format!("unknown shell {other:?}")),
         }
     }
 }

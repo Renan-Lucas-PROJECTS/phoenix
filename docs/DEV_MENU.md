@@ -2,7 +2,7 @@
 
 `phoenix-debug` is Phoenix's in-game developer overlay, ported from Vigia's
 `vigia-debug`. It is drawn into the game's normal `DrawList`, so it works on
-every backend/renderer (software, wgpu, headless captures, console drivers)
+every shell and renderer (software, wgpu, headless captures, console drivers)
 without an OS window or an external UI library.
 
 ## Controls
@@ -15,7 +15,7 @@ without an OS window or an external UI library.
 | `Enter` | Apply / toggle |
 | `Esc` | Close |
 
-Rows: **Backend**, **Renderer**, **Fullscreen**, **Vsync**, **Stats**, **Close**.
+Rows: **Shell**, **Renderer**, **Fullscreen**, **Vsync**, **Stats**, **Close**.
 
 While the menu is open, gameplay input can be cleared with
 `DevMenu::consume(&mut input)` so navigating the menu does not hit notes or
@@ -33,7 +33,7 @@ phoenix = { path = "../phoenix-engine/crates/phoenix", features = ["wgpu", "debu
 use phoenix::debug::{DevAction, DevMenu, DevStats};
 
 // once, after opening the host:
-let mut dev = DevMenu::new(&[Kind::Wgpu], Kind::Wgpu, host.renderer())
+let mut dev = DevMenu::new(&[ShellKind::Sdl3], ShellKind::Sdl3, host.renderer())
     .with_renderers(host.supported_renderers());
 dev.settings.fullscreen = fullscreen;
 dev.open = open_at_start; // e.g. --dev-menu
@@ -55,14 +55,14 @@ dev.draw(dl, (320.0, 240.0));
 // after host.step(...), apply the returned action:
 match action {
     DevAction::Renderer(r) => { let _ = host.set_renderer(r); }
-    DevAction::Fullscreen(on) => { let _ = host.video_mut().set_fullscreen(on); }
+    DevAction::Fullscreen(on) => { let _ = host.shell_mut().set_fullscreen(on); }
     DevAction::Vsync(on) => { let _ = host.set_vsync(on); }
-    DevAction::Backend(_) => dev.toast("restart required for backend"),
+    DevAction::Shell(_) => dev.toast("restart required for shell"),
     DevAction::None => {}
 }
 ```
 
-`DevMenu::new` lists the planned `Kind::renderers()` catalog by default; pass
+`DevMenu::new` lists the planned `ShellKind::renderers()` catalog by default; pass
 `with_renderers(host.supported_renderers())` to cycle only what the current
 binary/OS really supports. Unsupported actions are reported with a toast by
 the game/host.

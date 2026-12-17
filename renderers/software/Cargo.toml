@@ -1,0 +1,20 @@
+[package]
+name = "phoenix-renderer-software"
+description = "Phoenix renderer: CPU software rasterizer and Null renderer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[features]
+default = ["parallel"]
+parallel = ["phoenix-core/parallel"]
+
+[dependencies]
+phoenix-backend = { workspace = true }
+phoenix-core = { workspace = true, features = ["gfx"] }
+
+[lints]
+workspace = true

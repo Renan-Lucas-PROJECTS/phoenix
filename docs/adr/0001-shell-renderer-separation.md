@@ -1,6 +1,6 @@
 # ADR 0001 — Separate Shells from Renderers
 
-- **Status:** Accepted (implementation tracked in the roadmap)
+- **Status:** Accepted and implemented
 - **Date:** 2026-12-17
 - **Supersedes:** the backend-centric `Video` contract inherited from Vigia
 
@@ -8,11 +8,8 @@
 
 In Vigia a backend bundles everything: `platform/pc` couples SDL3 with OpenGL
 and software rendering, `backends/wgpu` brings its own window, and the SDL3
-renderer is an enum inside the backend. Phoenix already exposes several
-renderers per `Kind`, and `Video` gained `renderer()` / `set_renderer()`, but
-the axis is still wrong: windowing and drawing are one object.
-
-That becomes a wall as soon as the target list grows beyond PCs:
+renderer is an enum inside the backend. That becomes a wall as soon as the
+target list grows beyond PCs:
 
 - a console shell (PS2 EE/GS, PS3 Cell/RSX, Switch NVN, PS5 GNM, Xbox D3D12)
   owns the OS, memory and event loop — it should not own engine rendering;
@@ -26,65 +23,76 @@ That becomes a wall as soon as the target list grows beyond PCs:
 
 Split the host contract into two orthogonal axes:
 
-1. **Shell / Surface** — owns the window or framebuffer, OS events, input
-   polling, lifecycle (pause/resume, resize, fullscreen), presentation and
-   timing. Examples: `Headless`, `Framebuffer`, `SDL3`, `Win32`,
-   `X11/Wayland`, `Android`, `PS2`, `PS3`, `PS5`, `Switch`, `Xbox`.
-2. **Renderer** — consumes recorded work (`Frame`, later `Scene3D`) and draws
-   into a surface or an offscreen target. Examples: `Software`, `Null`,
-   `OpenGl`, `Gles`, `Vulkan`, `Dx12`, `Metal`, `Gnm`, `Nvn`.
+1. **Shell** ([`phoenix_backend::Shell`]) — owns the window/framebuffer, OS
+   events, input polling, lifecycle (fullscreen), presentation of CPU pixels
+   (`present_pixels`) and raw window handles (`WindowHandles`) for GPU
+   renderers. Identified by `ShellKind`.
+2. **Renderer** ([`phoenix_backend::RendererInstance`]) — consumes recorded
+   work (`Frame`, `Effect`s) and draws into the shell's surface or an offscreen
+   target. Identified by `Renderer`; exposes `renderer()`, `render()`,
+   `present()`, `set_vsync()` and optional CPU `capture()`.
 
-The host composes both:
+The host composes both and guarantees drop order (renderer before shell, so a
+GPU surface never outlives its window):
 
 ```text
-HostConfig { shell: ShellKind::Sdl3, renderer: Renderer::OpenGl, .. }
-    -> Shell::open(config) -> Surface + Input + lifecycle
-    -> Renderer::new(surface caps, config) -> ActiveRenderer
-    -> per frame: surface.poll(input) -> App::update/draw -> renderer.draw(frame, surface) -> surface.present()
+HostConfig { shell: ShellKind::Sdl3, renderer: Some(Renderer::Vulkan), .. }
+    -> open_shell(shell, cfg) -> Box<dyn Shell>
+    -> open_renderer(shell, renderer, &shell, cfg) -> Box<dyn RendererInstance>
+    -> per frame: shell.poll(input) -> App::update/draw -> Frame
+       -> renderer.render(shell, frame, effects) -> renderer.present(shell)
 ```
 
-The registry exposes two catalogs (`shells()`, `renderers()`) plus a
-compatibility check (`supports(shell, renderer)`), because some renderers
-need a specific surface kind (Vulkan needs `VkSurfaceKHR`, OpenGL needs a GL
-context, software needs only a pixel buffer). Renderers can also be created
-with an offscreen target, independent of any shell.
+The registry (`phoenix-backends`) exposes independent catalogs:
 
-The existing `Video` trait stays as a thin adapter until the refactor is
-complete, so the headless, framebuffer, FFI smoke test and demo keep
-working during the migration.
+- `shells()` and `renderers()` — compiled shells and renderer APIs;
+- `renderers_for(shell)` / `supports(shell, renderer)` / `default_renderer(shell)`
+  — compatibility, filtered by what is compiled in this binary;
+- `catalog()` — every compiled shell with its compatible renderers;
+- `open_shell()`, `open_renderer()`, `open_audio(shell, ...)` — constructors.
+
+The old monolithic `Video` trait was removed; `phoenix-host`, `phoenix-ffi`,
+the `phoenix` umbrella, `phoenix-debug`, `phoenix-demo` and the separate FNF
+game were migrated to the shell/renderer split.
+
+## Implemented layout
+
+| Axis | Crate | Identities / capabilities |
+| --- | --- | --- |
+| Shell | `phoenix-shell-headless` (`backends/headless`) | `Headless` |
+| Shell | `phoenix-shell-fb` (`backends/fb`) | `Framebuffer` (Linux `/dev/fb0`) |
+| Shell | `phoenix-shell-sdl3` (`backends/sdl3`) | `Sdl3` (window, input, fullscreen, raw handles, SDL3 audio) |
+| Renderer | `phoenix-renderer-software` (`renderers/software`) | `Software`, `Null` |
+| Renderer | `phoenix-renderer-wgpu` (`renderers/wgpu`) | `Vulkan`, `WgpuGl` (+ `Dx12` on Windows, `Metal` on macOS) for windowed shells; `WgpuOffscreen` for GPU tests |
+
+Compatibility matrix compiled today: `Headless → {Software, Null}`,
+`Framebuffer → {Software}`, `Sdl3 → wgpu renderer APIs`. Planned shells
+(`Win32`, `X11`, `Wayland`, `Android`, `Ps2`, `Ps3`, `Ps5`, `Switch`, `Xbox`)
+and renderers (`OpenGl`/`Gles` native, `Gs`, `Rsx`, `Gnm`, `Nvn`) are in the
+catalog and reported as not compiled until their crates land.
 
 ## Consequences
 
 **Positive**
 
-- N shells × M renderers with no duplicated backends.
-- PS2/PS3/console shells only implement the OS/surface side; the engine
-  renderers (software today; GNM/NVN/RSX/GS later) stay reusable.
-- Renderers run offscreen in CI; golden-image tests do not need a display.
-- `Host::set_renderer` has a natural boundary: tear down and rebuild only the
-  renderer, keeping the shell and app state.
-- The C ABI can stay stable while the Rust-side contract evolves.
+- N shells × M renderers without duplicating backends; capabilities are
+  explicit (`supports`, `renderers_for`).
+- Console/Android shells only implement the OS/surface side; GPU renderers no
+  longer depend on SDL (the wgpu renderer consumes raw window handles).
+- Renderers run offscreen in CI (`WgpuOffscreen`; software renderer against a
+  test shell).
+- `Host::set_renderer` rebuilds only the renderer instance, keeping the shell
+  and app state.
 
 **Negative / cost**
 
-- `phoenix-backend`, `phoenix-backends`, `phoenix-host`, `phoenix-ffi`, the
-  `phoenix` umbrella and the demo need one coordinated refactor.
-- Renderer compatibility rules must be explicit (context creation, surface
-  formats, sRGB, vsync).
-- A small amount of adapter code bridges windowing details (resize, DPI,
-  fullscreen) between shells and renderers.
+- More crates and a compatibility matrix to maintain.
+- Shells that want to display software frames need a CPU presenter
+  (`present_pixels`); the SDL3 shell does not implement one yet.
 
-## Migration plan
+## Follow-ups
 
-1. Introduce `Shell`/`Surface` and `Renderer` traits in `phoenix-backend`
-   alongside `Video`; add compatibility metadata.
-2. Move `Headless` and `Framebuffer` to the new traits; keep `Software` in
-   `phoenix-core` and `Null` in core or a tiny renderer crate.
-3. Update `phoenix-backends` with `shells()`, `renderers()`, `supports()`,
-   then `phoenix-host` to compose them (including executor injection).
-4. Port `backends/sdl3` as a shell and `renderers/opengl` as a renderer; wire
-   `Sdl3 + OpenGl`, `Sdl3 + Software`, `Headless + Software/Null`.
-5. Update `phoenix-ffi`, umbrella features, docs and tests.
-
-Done when the same `App` runs on `Sdl3+OpenGl`, `Sdl3+Software` and
-`Headless+Software/Null` and `cargo xtask ci` is green.
+- SDL3 software/OpenGL renderers and `present_pixels` in the SDL3 shell.
+- `Win32`/`X11`/`Wayland` shells and a native OpenGL/GLES renderer.
+- Android shell + Vulkan/GLES renderer; console shells (PS2 GS, PS3 RSX,
+  PS5 GNM, Switch NVN, Xbox D3D12) behind the same traits and the C ABI.

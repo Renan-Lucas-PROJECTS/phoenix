@@ -26,7 +26,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::ptr;
 
-use phoenix_backend::{Config, Kind};
+use phoenix_backend::{Config, ShellKind};
 use phoenix_core::color::rgba;
 use phoenix_core::geom::{rect, v2};
 use phoenix_core::gfx::DrawList;
@@ -171,7 +171,7 @@ pub unsafe extern "C" fn phx_host_create(config: *const PhxHostConfig) -> *mut P
         };
 
         let mut host_config =
-            HostConfig::new(Kind::Headless, Config::new(app_name, (width, height)))
+            HostConfig::new(ShellKind::Headless, Config::new(app_name, (width, height)))
                 .with_arena_bytes(arena_bytes);
         if config.max_frames > 0 {
             host_config = host_config.with_max_frames(config.max_frames);

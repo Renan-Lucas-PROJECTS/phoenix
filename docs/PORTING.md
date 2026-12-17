@@ -4,28 +4,32 @@ The core (`phoenix-core`) does not open windows, does not read files and does
 not know SDL, OpenGL, Vulkan, GS, GNM or the operating system. Porting Phoenix
 to a target means choosing one of three boundaries:
 
-1. **`Video`/`Audio` backend** (PC, Android, console with SDK): implement the
-   traits from `phoenix-backend` in a crate under `backends/` and register it by
-   feature in `phoenix-backends`. The `phoenix-host` handles the frame loop,
-   arena, input snapshots and renderer switching.
-2. **`VideoDriver`** (when the target only needs rasterization): implement
+1. **Shell and/or renderer crate** (PC, Android, console with SDK): implement
+   `Shell` (window/surface/input/presenter) in `backends/` and/or
+   `RendererInstance` (drawing a `Frame`) in `renderers/`, following
+   `phoenix-backend`, then register each by feature in `phoenix-backends`. The
+   `phoenix-host` composes the pair and handles the frame loop, arena, input
+   snapshots and renderer switching.
+2. **`gfx::VideoDriver`** (inside a renderer crate): implement
    `phoenix_core::gfx::VideoDriver` (`draw(&Frame, &[Effect])`, `present`). The
-   software renderer (`gfx::soft::Target`) is already a reference
-   implementation, and OpenGL/GLES/Vulkan/D3D12/Metal/GNM/NVN consume the same
-   `Frame`.
+   software renderer (`gfx::soft::Target`) is the reference implementation;
+   `phoenix-renderer-wgpu` wraps the same `Frame` for Vulkan/D3D12/Metal/GL,
+   and OpenGL/GLES/GNM/NVN can do the same.
 3. **C/C++ shell through the C ABI** (consoles with proprietary SDKs under NDA,
    embedding engines, tools): link `libphoenix_ffi` (`staticlib`/`cdylib`) and
    use `phoenix.h` to create a host, receive `update`/`draw` callbacks and call
-   `phx_draw_rect`/`phx_draw_line` — or expose the core symbols the shell needs.
+   `phx_draw_rect`/`phx_draw_line` — or implement `Shell`/`RendererInstance` in
+   C/C++ over `Frame` and inject them with
+   `Host::with_backends_and_executor`.
 
 ## Target checklist
 
-| Target | Threads | Video | State |
+| Target | Threads | Shell + renderer | State |
 | --- | --- | --- | --- |
-| Headless (CI/tests/demo) | `parallel` | `phoenix-backend-headless` | Works today |
-| Linux framebuffer | `parallel` | `phoenix-backend-fb` (`/dev/fb0`) | Works today |
-| PC SDL3 + OpenGL/software | `parallel` | `backends/sdl3` | Roadmap |
-| PC wgpu (Vulkan/D3D12/Metal) | `parallel` | `backends/wgpu` | Roadmap |
+| Headless (CI/tests/demo) | `parallel` | `backends/headless` shell + `renderers/software` | Works today |
+| Linux framebuffer | `parallel` | `backends/fb` shell + `renderers/software` | Works today |
+| PC SDL3 shell + wgpu renderer (Vulkan/GL, D3D12/Metal per OS) | `parallel` | `backends/sdl3` + `renderers/wgpu` | Works today |
+| PC SDL3 + native OpenGL/software presenter | `parallel` | `renderers/opengl` + SDL3 CPU presenter | Roadmap |
 | Android | `parallel` | NDK + Vulkan/GLES | Roadmap |
 | WASM | serial | WebGL/WebGPU | Roadmap |
 | PS5 / Switch / Xbox | per SDK | GNM / NVN / D3D12 via shell | Roadmap (NDA) |
@@ -40,10 +44,11 @@ to a target means choosing one of three boundaries:
    rhythm games, `Play` for FPS input, `quit_requested`). The `Host` keeps the
    previous snapshot so apps can use `key_pressed`/`clicked`.
 3. **Video.** Hand the `gfx::Frame` (vertices, indices, batches) to
-   `Video::render` or `VideoDriver::draw`. Reference implementations:
-   `gfx::soft::Target` (CPU, serial or parallel bands), `HeadlessVideo`,
-   `FbVideo`. In Vigia, `vigia-pc::gl` and `vigia-backend-wgpu` show the same
-   contract on the GPU.
+   `RendererInstance::render(shell, &frame, effects)` or `VideoDriver::draw`.
+   Reference implementations: `renderers/software` (`Software`/`Null`),
+   `gfx::soft::Target` (CPU, serial or parallel bands) and
+   `renderers/wgpu` (Vulkan/GL/D3D12/Metal). Shells without a desktop window
+   still render through the software renderer and `present_pixels`.
 4. **Audio.** Call `Mixer::mix(&mut out)` from the device callback (or from the
    test harness clock in headless mode). `Mixer` is `no_std`, fixed-voice and
    thread-free; the device is the backend's `Audio`/`AudioFactory` trait.
@@ -55,9 +60,11 @@ to a target means choosing one of three boundaries:
 - The core (`alloc`, `mem`, `math`, `geom`, `color`, `input`) does not depend
   on `std`; features such as `gfx`, `audio`, `scene3d`, `text`, `ui` and `light`
   are opt-in.
-- `unsafe` lives in the shell/backend (FFI) and in the audited cores of
-  `alloc`/`mem` (plus `fb` for ioctl/mmap). In `phoenix-ffi`, every block has a
-  `// SAFETY:` comment and every exported function catches panics.
+- `unsafe` lives in the platform/renderer crates (FFI) and in the audited
+  cores of `alloc`/`mem` (plus `phoenix-shell-fb` for ioctl/mmap and
+  `phoenix-renderer-wgpu` for raw-handle surface creation). In `phoenix-ffi`,
+  every block has a `// SAFETY:` comment and every exported function catches
+  panics.
 - Game data (`Sound`, `Texture`, fonts) enters as `'static` or with whatever
   lifetime the host chooses; the core never copies it.
 - The engine records commands; the host decides when and how to rasterize. That
@@ -81,7 +88,7 @@ impl App for Game {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut host = Host::new(
-        HostConfig::new(Kind::Headless, WindowConfig::new("Game", (320.0, 180.0)))
+        HostConfig::new(ShellKind::Headless, WindowConfig::new("Game", (320.0, 180.0)))
             .with_max_frames(3),
     )?;
     host.run(&mut Game)?;
@@ -89,6 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-On a PC with SDL3 (once ported), switch `Kind::Headless` to `Kind::Sdl3`. On a
-console or Android, the shell builds the concrete `Video` and calls
-`Host::with_video(Box::new(video), config)`.
+On PC, switch `ShellKind::Headless` to `ShellKind::Sdl3` (the registry picks
+the compiled wgpu renderer). On a console or Android, implement `Shell` /
+`RendererInstance` for the platform and inject them with
+`Host::with_backends_and_executor(shell, renderer, config, executor)`.

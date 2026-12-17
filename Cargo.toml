@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "backends/*", "apps/*", "xtask"]
+members = ["crates/*", "backends/*", "renderers/*", "apps/*", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -18,9 +18,11 @@ phoenix-backend = { path = "crates/phoenix-backend" }
 phoenix-backends = { path = "crates/phoenix-backends", default-features = false }
 phoenix-host = { path = "crates/phoenix-host", default-features = false }
 phoenix-debug = { path = "crates/phoenix-debug" }
-phoenix-backend-headless = { path = "backends/headless" }
-phoenix-backend-fb = { path = "backends/fb" }
-phoenix-backend-wgpu = { path = "backends/wgpu" }
+phoenix-shell-headless = { path = "backends/headless" }
+phoenix-shell-fb = { path = "backends/fb" }
+phoenix-shell-sdl3 = { path = "backends/sdl3" }
+phoenix-renderer-software = { path = "renderers/software" }
+phoenix-renderer-wgpu = { path = "renderers/wgpu" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

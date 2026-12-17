@@ -1,43 +1,52 @@
-# Backends
+# Shells and renderers
 
-Each backend is a **crate** implementing the small traits of `phoenix-backend`
-(`Video`, `Audio`, `AudioFactory`), wired through a feature in the registry
-crate `phoenix-backends`. There are no runtime plugins: a binary only contains
-the backends compiled into it, which keeps the core `no_std`, binaries small
-and the process free of `dlopen`.
+Phoenix splits platform code into two orthogonal crates (ADR 0001):
 
-A backend can expose **several renderers**. It lists them in
-`Video::supported_renderers()`, reports the active one with `Video::renderer()`
-and can switch at runtime with `Video::set_renderer()`. The registry exposes
-compiled capabilities through `renderers(kind)`, `supports_renderer()`,
-`catalog()` and `available()`, and `open_video_with(kind, renderer, cfg)`
-selects the renderer when opening.
+- **Shells** (`backends/`) own the window, framebuffer or headless surface, OS
+  events, input polling, fullscreen, presentation of CPU pixels and raw window
+  handles for GPU renderers. They implement `phoenix_backend::Shell`.
+- **Renderers** (`renderers/`) consume the core `Frame` and draw into the
+  shell's surface or an offscreen target. They implement
+  `phoenix_backend::RendererInstance`.
 
-| Crate | Kind | Runtime renderers | State |
+The registry crate `phoenix-backends` compiles each one independently
+(features `shell-*` and `renderer-*`, plus convenience sets `headless`, `fb`,
+`wgpu`) and exposes two catalogs: `shells()` / `renderers_for(shell)` (plus
+`supports`, `default_renderer`, `catalog`), and constructors `open_shell`,
+`open_renderer`, `open_audio`. There are no runtime plugins: a binary only
+contains what was compiled in.
+
+| Crate | Kind | IDs | State |
 | --- | --- | --- | --- |
-| `phoenix-backend-headless` | `Headless` | `Software`, `Null` | Complete (CI, tests, demo) |
-| `phoenix-backend-fb` | `Framebuffer` | `Software` | Ported from Vigia (`/dev/fb0`) |
-| `phoenix-backend-wgpu` | `Wgpu` | `Vulkan`, `WgpuGl` (+ `Dx12` on Windows, `Metal` on macOS) | Available now for PC: SDL3 window/input/audio + wgpu 31 + `WgpuOffscreen` readback; effects shaders pending |
-| `phoenix-backend-sdl3` (planned) | `Sdl3` | `OpenGl`, `Software` | Dedicated SDL3 OpenGL/software backend |
-| `phoenix-backend-sdl2` (planned) | `Sdl2` | `Software` | Legacy PCs |
-| `phoenix-backend-android` (planned) | `Android` | `Vulkan`, `Gles` | Mobile |
-| `phoenix-backend-ps5` (planned) | `Ps5` | `Gnm` | Console (NDA) |
-| `phoenix-backend-switch` (planned) | `Switch` | `Nvn` | Console (NDA) |
-| `phoenix-backend-xbox` (planned) | `Xbox` | `Dx12` | Console |
+| `phoenix-shell-headless` (`backends/headless`) | Shell | `Headless` | Complete (CI, tests, demo) |
+| `phoenix-shell-fb` (`backends/fb`) | Shell | `Framebuffer` | Complete (Linux `/dev/fb0`) |
+| `phoenix-shell-sdl3` (`backends/sdl3`) | Shell | `Sdl3` | Complete PC window/input/fullscreen + raw handles + SDL3 audio |
+| `phoenix-renderer-software` (`renderers/software`) | Renderer | `Software`, `Null` | Complete (CPU rasterizer + discard) |
+| `phoenix-renderer-wgpu` (`renderers/wgpu`) | Renderer | `Vulkan`, `WgpuGl` (+ `Dx12` Windows, `Metal` macOS) | Complete for windowed shells + `WgpuOffscreen`; `Effect` shaders pending |
+| SDL3 OpenGL/software presenter (planned) | Shell capability / renderer | `OpenGl`, `Software` on `Sdl3` | Roadmap |
+| Win32 / X11 / Wayland shells (planned) | Shell | `Win32`, `X11`, `Wayland` | Roadmap |
+| Android / PS2 / PS3 / PS5 / Switch / Xbox shells + `Gles`, `Gs`, `Rsx`, `Gnm`, `Nvn` renderers | both | planned catalog | Roadmap (console SDKs under NDA) |
 
-The planned catalog per kind lives in `Kind::renderers()`. The compiled truth
-comes from the registry: `phoenix_backends::renderers(kind)` returns an empty
-slice for backends not compiled into the binary.
+Compiled compatibility matrix today:
 
-Enable the PC wgpu backend with the `wgpu` feature (registry, host, umbrella
-and demo all forward it) and try it with:
+| Shell | Compatible renderers | Notes |
+| --- | --- | --- |
+| `Headless` | `Software`, `Null` | deterministic capture; `Null` zeroes the capture |
+| `Framebuffer` | `Software` | `present_pixels` scales into the framebuffer |
+| `Sdl3` | `Vulkan`, `WgpuGl` (+ `Dx12`/`Metal` per OS) | wgpu renderer creates its surface from `Shell::window_handles()` |
+
+The planned catalog per shell lives in `ShellKind::renderers()`. The compiled
+truth comes from the registry: `phoenix_backends::renderers_for(shell)` returns
+an empty slice when the shell or a compatible renderer is not compiled in.
+
+Enable the PC wgpu combination with the `wgpu` feature (registry, host, umbrella
+and demo forward it) and try it with:
 
 ```sh
-cargo xtask demo-wgpu       # opens a real SDL3 window using wgpu
+cargo xtask demo-wgpu       # SDL3 shell + wgpu renderer, real window
 cargo xtask demo-wgpu 60    # renders 60 frames and exits
+cargo xtask demo            # headless shell + software renderer
 ```
 
-Backends live in `backends/`; the host contract is `crates/phoenix-backend` and
-the registry is `crates/phoenix-backends`. See
-[`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) for the step-by-step guide to
-adding one.
+See [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) and
+[`docs/adr/0001-shell-renderer-separation.md`](../docs/adr/0001-shell-renderer-separation.md).

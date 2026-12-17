@@ -663,36 +663,7 @@ name = "phoenix-backend"
 version = "0.1.0"
 dependencies = [
  "phoenix-core",
-]
-
-[[package]]
-name = "phoenix-backend-fb"
-version = "0.1.0"
-dependencies = [
- "libc",
- "phoenix-backend",
- "phoenix-core",
-]
-
-[[package]]
-name = "phoenix-backend-headless"
-version = "0.1.0"
-dependencies = [
- "phoenix-backend",
- "phoenix-core",
-]
-
-[[package]]
-name = "phoenix-backend-wgpu"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "phoenix-backend",
- "phoenix-core",
- "pollster",
  "raw-window-handle",
- "sdl3",
- "wgpu",
 ]
 
 [[package]]
@@ -700,9 +671,11 @@ name = "phoenix-backends"
 version = "0.1.0"
 dependencies = [
  "phoenix-backend",
- "phoenix-backend-fb",
- "phoenix-backend-headless",
- "phoenix-backend-wgpu",
+ "phoenix-renderer-software",
+ "phoenix-renderer-wgpu",
+ "phoenix-shell-fb",
+ "phoenix-shell-headless",
+ "phoenix-shell-sdl3",
 ]
 
 [[package]]
@@ -750,6 +723,50 @@ dependencies = [
 [[package]]
 name = "phoenix-kernels"
 version = "0.1.0"
+
+[[package]]
+name = "phoenix-renderer-software"
+version = "0.1.0"
+dependencies = [
+ "phoenix-backend",
+ "phoenix-core",
+]
+
+[[package]]
+name = "phoenix-renderer-wgpu"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "phoenix-backend",
+ "phoenix-core",
+ "pollster",
+ "raw-window-handle",
+ "wgpu",
+]
+
+[[package]]
+name = "phoenix-shell-fb"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "phoenix-backend",
+]
+
+[[package]]
+name = "phoenix-shell-headless"
+version = "0.1.0"
+dependencies = [
+ "phoenix-backend",
+]
+
+[[package]]
+name = "phoenix-shell-sdl3"
+version = "0.1.0"
+dependencies = [
+ "phoenix-backend",
+ "raw-window-handle",
+ "sdl3",
+]
 
 [[package]]
 name = "pin-project-lite"

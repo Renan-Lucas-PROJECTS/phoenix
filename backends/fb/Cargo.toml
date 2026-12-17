@@ -1,6 +1,6 @@
 [package]
-name = "phoenix-backend-fb"
-description = "Phoenix backend: Linux framebuffer (/dev/fb0), software renderer"
+name = "phoenix-shell-fb"
+description = "Phoenix shell: Linux framebuffer (/dev/fb0)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,6 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
-phoenix-core = { workspace = true, features = ["gfx", "audio", "parallel"] }
 phoenix-backend = { workspace = true }
 libc = "0.2"
 

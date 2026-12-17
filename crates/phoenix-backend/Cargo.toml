@@ -1,6 +1,6 @@
 [package]
 name = "phoenix-backend"
-description = "Phoenix host-side contract: Video/Audio traits, backend identity and renderer catalog"
+description = "Phoenix host-side contract: Shell/Surface and Renderer traits, audio traits and identity catalogs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 phoenix-core = { workspace = true, features = ["gfx", "audio"] }
+raw-window-handle = "0.6"
 
 [lints]
 workspace = true

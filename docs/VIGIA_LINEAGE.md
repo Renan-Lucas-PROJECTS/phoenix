@@ -45,79 +45,77 @@ provenance-sound and `cargo +nightly miri test -p phoenix-core
 
 ### Backend contract → `crates/phoenix-backend`
 
-Adapted from `vigia/backends/api`:
+Adapted from `vigia/backends/api`, then redesigned by ADR 0001:
 
-- re-exports `phoenix_core` instead of `vigia`;
-- `publish`/author/license come from the workspace;
-- `Kind` and `Renderer` were **extended** with the targets Phoenix wants to
-  support: `Kind::{Android, Ps5, Switch, Xbox}` and
-  `Renderer::{Gles, Gnm, Nvn, Null}`. `Kind::ALL` and `FromStr` already know
-  them; the registry answers `not compiled in` until the backend exists;
-- `Video` gained **additive default methods** (`renderer()`,
-  `supported_renderers()`, `set_renderer()`), so backends ported from Vigia keep
-  compiling unchanged and gain multi-renderer support when they override them;
-- the rest of the contract (`Config`, `Video`, `Audio`, `AudioFactory`, `MixFn`)
-  is identical to Vigia.
+- the monolithic `Video` trait was replaced by two orthogonal contracts:
+  `Shell` (window/framebuffer/headless: `kind`, `poll`, `size`, `title`,
+  `set_fullscreen`, `window_handles`, `present_pixels`) and
+  `RendererInstance` (`renderer`, `render`, `present`, `set_vsync`, `capture`);
+- `Kind` became `ShellKind` (`Sdl3`, `Sdl2`, `Headless`, `Framebuffer`, `Win32`,
+  `X11`, `Wayland`, `Android`, `Ps2`, `Ps3`, `Ps5`, `Switch`, `Xbox`) and
+  `Renderer` was extended (`Gles`, `Null`, `Gs`, `Rsx`, `Gnm`, `Nvn`, ...);
+- `WindowHandles` carries raw window/display handles (`raw-window-handle` 0.6)
+  so GPU renderers never depend on a windowing crate;
+- `Config`, `Audio`, `AudioFactory`, `MixFn` remain compatible with Vigia.
 
 ### Registry → `crates/phoenix-backends`
 
-Adapted from `vigia/backends/registry`:
+Adapted from `vigia/backends/registry`, now with **two independent catalogs**:
 
-- features `headless` (default), `fb` (Linux) and `wgpu` (PC, SDL3 + wgpu 31);
-  `sdl3` and `sdl2` arrive when those backends are ported;
-- `available()`, `is_available()`, `open_video()`, `open_video_with()`,
-  `open_audio()` with the same conceptual signatures;
-- **new:** `renderers(kind)`, `supports_renderer(kind, renderer)` and
-  `catalog()` report which renderers each compiled backend really supports;
-  `open_video_with` forwards the renderer to the backend (with a clear error
-  when unsupported);
-- error messages now list the compiled backends.
+- shell features (`shell-headless`, `shell-fb`, `shell-sdl3`) and renderer
+  features (`renderer-software`, `renderer-wgpu`) combined by convenience
+  features `headless`, `fb`, `wgpu`;
+- `shells()`, `renderers()`, `renderers_for(shell)`, `supports(shell,
+  renderer)`, `default_renderer(shell)`, `catalog()` (`ShellEntry { shell,
+  renderers }`);
+- `open_shell(shell, cfg)`, `open_renderer(shell, renderer, &shell, cfg)`,
+  `open_audio(shell, rate, mix)`;
+- errors list compiled shells or compatible renderers when a pair is not
+  available.
 
-### Headless backend → `backends/headless`
+### Headless shell + software renderer → `backends/headless`, `renderers/software`
 
 Adapted from `vigia/backends/headless`:
 
-- imports renamed to `phoenix_core`/`phoenix_backend`;
-- the `png` dependency was removed; `HeadlessVideo::write_ppm` (P6, zero
-  external dependencies) replaced it. PNG can return later as an optional
-  feature;
-- **new:** two renderers in one backend — `Renderer::Software` (rasterizes with
-  `gfx::soft::Target`) and `Renderer::Null` (discards the frame, zeroed
-  capture) — with `HeadlessVideo::open_with(config, renderer)` and runtime
-  switching via `Video::set_renderer`. This is the reference 1:N backend;
-- the `renders_to_memory` test was kept, with new tests for PPM and renderer
-  switching.
+- `HeadlessShell` (`phoenix-shell-headless`) only provides the logical size,
+  title, fullscreen flag, no-op polling/presentation and the headless audio
+  factory; PNG capture moved out of the shell;
+- `SoftwareRenderer` (`phoenix-renderer-software`) implements
+  `Renderer::Software` (rasterizes with `gfx::soft::Target`, persistent Rayon
+  pool by default) and `Renderer::Null` (discards the frame, zeroed capture)
+  and returns `0xAARRGGBB` frames through `capture()`; it is a pure
+  `RendererInstance` with no window dependency;
+- PPM writing now lives in the demo/FFI users of `capture()`; headless tests
+  cover shell reporting plus software/Null rendering.
 
-### Framebuffer backend → `backends/fb`
+### Framebuffer shell → `backends/fb`
 
-Adapted from `vigia/backends/fb`: only imports were renamed. It still uses
-`libc` and local `unsafe` for `/dev/fb0` ioctls/mmap, as in Vigia.
+Adapted from `vigia/backends/fb` and split from rendering: `FbShell`
+(`phoenix-shell-fb`) maps `/dev/fb0` (still the only `unsafe` in the crate) and
+implements `Shell::present_pixels` to scale CPU frames from the software
+renderer into the framebuffer. `FbAudioFactory` stays silent as in Vigia.
 
-### wgpu backend → `backends/wgpu` (new implementation)
+### SDL3 shell + wgpu renderer → `backends/sdl3`, `renderers/wgpu`
 
-Vigia shipped a wgpu backend; Phoenix writes a new crate,
-`phoenix-backend-wgpu`, around current `wgpu 31` and SDL3:
+Vigia shipped a wgpu backend with its own window. Phoenix splits it into two
+new crates:
 
-- SDL3 (`sdl3` 0.23, built from source through CMake for portability) owns the
-  window, input polling (keyboard, mouse, wheel, text, close), fullscreen and
-  `vsync` preference; wgpu owns rendering;
-- renderers per OS: Linux/other `Vulkan`, `WgpuGl`; Windows `Dx12`, `Vulkan`,
-  `WgpuGl`; macOS `Metal`, `WgpuGl`. `set_renderer` rebuilds only the
-  device/surface on the existing window;
+- `phoenix-shell-sdl3`: SDL3 0.23 (built from source through CMake) window,
+  keyboard/mouse/wheel/text input, fullscreen, `WindowHandles` for GPU
+  renderers and `Sdl3AudioFactory` (callback stream). Safe Rust only;
+- `phoenix-renderer-wgpu`: current `wgpu 31` renderer implementing
+  `RendererInstance`; creates its surface from `Shell::window_handles()` (one
+  audited raw-handle `unsafe` block) and supports Linux `Vulkan`/`WgpuGl`,
+  Windows `Dx12`/`Vulkan`/`WgpuGl`, macOS `Metal`/`WgpuGl`;
+- `Host::set_renderer` rebuilds only the renderer instance on the existing
+  shell/window; `Host::set_vsync` reconfigures the swapchain;
 - `GpuRenderer` renders the core `Frame` with premultiplied vertex colors,
   textures (`Rgba8Premul`, `A8`, `Indexed8` converted to RGBA8 on upload),
   `Mix`/`Add`/`Sub` blends and scissor rectangles; the swapchain prefers a
   non-sRGB format so colors match the software renderer;
 - `WgpuOffscreen` renders the same frames to a texture and reads back RGBA8,
-  giving CI-friendly unit tests of shapes, blending and textures without a
-  window;
-- SDL3 audio (`SdlAudioFactory`) provides the callback stream for
-  `phoenix_backends::open_audio(Kind::Wgpu, ...)`; runtime vsync toggling is
-  supported through `Video::set_vsync`;
-- `Effect` shaders are not implemented yet and return explicit errors;
-- one tiny audited `unsafe` block creates the surface from SDL3 raw window
-  handles; field declaration order guarantees the surface drops before the
-  window. The rest of the crate is safe Rust (`unsafe_code` allowed locally).
+  keeping GPU unit tests possible without a window;
+- `Effect` shaders are not implemented yet and return explicit errors.
 
 ## What is new in Phoenix
 
@@ -127,19 +125,23 @@ In Vigia every game wrote its own frame loop (repeating
 `poll → update → DrawList → render → present`). Phoenix turns that into a
 reusable layer:
 
-- `Host` owns the `Box<dyn Video>`, the `input`/`previous` snapshots, the
-  `Vec<u8>` arena reused every frame, the frame counter and elapsed time;
-- `Host::new` opens the backend through the registry; `Host::with_video`
-  accepts an already-built `Video` (Android/console/tests);
+- `Host<E>` owns the `Box<dyn RendererInstance>`, the `Box<dyn Shell>` (renderer
+  declared first so it drops before the shell), the `input`/`previous`
+  snapshots, the `Vec<u8>` arena reused every frame, the frame counter, elapsed
+  time and an `Executor`;
+- `Host::new` opens shell + renderer through the registry; `Host::with_shell`
+  opens a compatible renderer for an injected shell; `Host::with_backends` and
+  `Host::with_backends_and_executor` accept custom shell/renderer/executor pairs;
 - `Host::step(app, dt)` is deterministic (tests, console loops) and
   `Host::run(app)` measures deltas with `Instant` and clamps frames to 0.25 s;
-- `Host::renderer()`, `Host::supported_renderers()` and
-  `Host::set_renderer(renderer)` expose and switch renderers at runtime;
+- `Host::shell()`/`shell_mut()`, `Host::renderer()`,
+  `Host::supported_renderers()`, `Host::set_renderer(renderer)` and
+  `Host::set_vsync(on)` compose and control the runtime;
 - `App` has `update(&mut self, &FrameCtx)`,
   `draw(&mut self, &mut DrawList, &FrameCtx)` and
   `effects(&self) -> &[Effect]` (empty by default);
-- `HostConfig` holds backend, renderer, window `Config`, arena size and
-  `max_frames`; `FrameCtx` exposes `input`, `previous`, `delta_seconds`,
+- `HostConfig` holds `shell: ShellKind`, optional renderer, window `Config`,
+  arena size and `max_frames`; `FrameCtx` exposes `input`, `previous`, `delta_seconds`,
   `elapsed_seconds` and `frame`.
 
 ### Native kernels (new)
@@ -176,7 +178,7 @@ that module and its API for compatibility, and adds a portable layer on top:
   app or renderer code;
 - `Host<E: Executor = DefaultExecutor>` owns the executor (`ThreadExecutor`
   with `parallel`, `SerialExecutor` otherwise) and exposes
-  `Host::with_video_and_executor` for custom shell executors.
+  `Host::with_backends_and_executor` for custom shell/renderer/executor triples.
 
 ### `crates/phoenix` (umbrella crate, new)
 
@@ -185,7 +187,7 @@ that module and its API for compatibility, and adds a portable layer on top:
   `FrameCtx`, `Host`, `HostConfig`, `HostError`) and the `phoenix::backend` /
   `phoenix::backends` modules;
 - `phoenix::prelude::*` gathers the essentials (`Color`, `rect`, `v2`,
-  `DrawList`, `Input`, `Key`, `App`, `Host`, `Kind`, `Renderer`, `Video`, ...);
+  `DrawList`, `Input`, `Key`, `App`, `Host`, `ShellKind`, `Renderer`, `Shell`, ...);
 - features mirror the core (`gfx`, `audio`, `math3d`, `scene3d`, `text`, `ui`,
   `light`, `parallel`) and forward host features (`headless`, `fb`);
   `default-features = false` yields a minimal app;
@@ -196,12 +198,12 @@ that module and its API for compatibility, and adds a portable layer on top:
 
 - F1 overlay drawn into the game's `DrawList`, so it works on software, wgpu
   and console renderers with no OS window or immediate-mode dependency;
-- rows: backend, renderer, fullscreen, vsync, stats, close; up/down select,
+- rows: shell, renderer, fullscreen, vsync, stats, close; up/down select,
   left/right change, Enter applies, Esc/F1 close;
 - **new:** `with_renderers(&'static [Renderer])` lets the game pass the
   compiled renderer capabilities (`Host::supported_renderers()`), and the
   title/help reflect Phoenix; actions (`DevAction`) are applied by the host
-  (`Host::set_renderer`, `Host::set_vsync`, `Video::set_fullscreen`);
+  (`Host::set_renderer`, `Host::set_vsync`, `Shell::set_fullscreen`);
 - exposed through the `phoenix` umbrella behind the default `debug` feature
   (`phoenix::debug`), and wired into the Phoenix-hosted FNF game.
 
@@ -246,7 +248,7 @@ that module and its API for compatibility, and adds a portable layer on top:
 | --- | --- |
 | `platform/pc` (SDL3 + OpenGL/software + audio + screenshot) | `backends/sdl3` |
 | `backends/sdl2` | `backends/sdl2` |
-| `backends/wgpu` (old wgpu/offscreen) | superseded by `phoenix-backend-wgpu` (wgpu 31 + SDL3); effects/audio still pending |
+| `backends/wgpu` (old wgpu/offscreen) | superseded by `phoenix-shell-sdl3` + `phoenix-renderer-wgpu` (wgpu 31); effects shaders still pending |
 | `debug` (F1 dev menu, `font8x8`) | Ported to `crates/phoenix-debug` (done) |
 | `examples/frame.rs` and `examples/parallel.rs` | Phoenix `examples/` |
 | `docs/DEV_MENU.md`, `docs/PARALLEL.md` | Phoenix docs |

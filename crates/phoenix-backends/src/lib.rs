@@ -1,163 +1,242 @@
-//! Runtime backend selection. Compile with features for the backends you
-//! want; [`available`] lists them and [`open_video`] constructs one.
+//! Runtime registry for Phoenix shells and renderers (ADR 0001).
+//!
+//! Shells and renderers are compiled independently and combined by the host:
+//!
+//! * [`shells`] lists compiled shells; [`renderers_for`] lists the renderers
+//!   compatible with a shell in preference order (empty when the shell is not
+//!   compiled); [`renderers`] lists every compiled renderer API;
+//! * [`supports`] checks a `(shell, renderer)` pair and [`default_renderer`]
+//!   gives the first compatible renderer;
+//! * [`catalog`] returns every compiled shell with its compatible renderers;
+//! * [`open_shell`], [`open_renderer`] and [`open_audio`] construct the
+//!   objects.
 //!
 //! ```no_run
-//! use phoenix_backend::{Config, Kind};
+//! use phoenix_backend::{Config, ShellKind};
 //! let cfg = Config::new("Game", (1280.0, 720.0));
-//! let mut video = phoenix_backends::open_video(Kind::Headless, &cfg).unwrap();
+//! let shell = phoenix_backends::open_shell(ShellKind::Headless, &cfg).unwrap();
+//! let renderer = phoenix_backends::open_renderer(
+//!     ShellKind::Headless,
+//!     phoenix_backends::default_renderer(ShellKind::Headless),
+//!     shell.as_ref(),
+//!     &cfg,
+//! )
+//! .unwrap();
 //! ```
 
-pub use phoenix_backend::{Audio, AudioFactory, Config, Kind, MixFn, Renderer, Video};
+pub use phoenix_backend::{
+    Audio, AudioFactory, Config, Effect, Frame, Input, MixFn, Renderer, RendererInstance, Shell,
+    ShellKind, WindowHandles,
+};
 
-/// Backends compiled into this binary.
-pub fn available() -> &'static [Kind] {
-    const ALL: &[Kind] = &[
-        #[cfg(feature = "fb")]
-        Kind::Framebuffer,
-        #[cfg(feature = "headless")]
-        Kind::Headless,
-        #[cfg(feature = "wgpu")]
-        Kind::Wgpu,
+/// Shells compiled into this binary.
+pub fn shells() -> &'static [ShellKind] {
+    const ALL: &[ShellKind] = &[
+        #[cfg(feature = "shell-headless")]
+        ShellKind::Headless,
+        #[cfg(all(feature = "shell-fb", target_os = "linux"))]
+        ShellKind::Framebuffer,
+        #[cfg(feature = "shell-sdl3")]
+        ShellKind::Sdl3,
     ];
     ALL
 }
 
-/// Returns `true` if `kind` was compiled into this build.
-pub fn is_available(kind: Kind) -> bool {
-    available().contains(&kind)
+/// Renderer APIs compiled into this binary (union across compiled shells).
+pub fn renderers() -> Vec<Renderer> {
+    let mut all = Vec::new();
+    for &shell in shells() {
+        for &renderer in renderers_for(shell) {
+            if !all.contains(&renderer) {
+                all.push(renderer);
+            }
+        }
+    }
+    all
 }
 
-/// Renderers the compiled `kind` backend supports at runtime.
+/// Renderers compatible with `shell` in this binary, in preference order.
 ///
-/// Returns an empty slice when the backend is not compiled into this binary.
-/// The slice is in preference order (the first entry is the default).
-pub fn renderers(kind: Kind) -> &'static [Renderer] {
-    match kind {
-        #[cfg(feature = "headless")]
-        Kind::Headless => phoenix_backend_headless::HeadlessVideo::SUPPORTED_RENDERERS,
-        #[cfg(all(feature = "fb", target_os = "linux"))]
-        Kind::Framebuffer => &[Renderer::Software],
-        #[cfg(feature = "wgpu")]
-        Kind::Wgpu => phoenix_backend_wgpu::SUPPORTED_RENDERERS,
+/// Returns an empty slice when the shell or a compatible renderer is not
+/// compiled into the binary.
+pub fn renderers_for(shell: ShellKind) -> &'static [Renderer] {
+    match shell {
+        #[cfg(feature = "shell-headless")]
+        ShellKind::Headless => software_all(),
+        #[cfg(all(feature = "shell-fb", target_os = "linux"))]
+        ShellKind::Framebuffer => software_visible(),
+        #[cfg(feature = "shell-sdl3")]
+        ShellKind::Sdl3 => wgpu_all(),
         #[allow(unreachable_patterns)]
         _ => &[],
     }
 }
 
-/// Default renderer used by [`open_video`] for a compiled backend.
-pub fn default_renderer(kind: Kind) -> Renderer {
-    match kind {
-        #[cfg(feature = "wgpu")]
-        Kind::Wgpu => phoenix_backend_wgpu::default_renderer(),
-        other => other
-            .renderers()
-            .first()
-            .copied()
-            .unwrap_or(Renderer::Software),
-    }
+#[cfg(all(feature = "shell-headless", feature = "renderer-software"))]
+fn software_all() -> &'static [Renderer] {
+    phoenix_renderer_software::SUPPORTED_RENDERERS
 }
 
-/// Returns `true` when `kind` is compiled in and supports `renderer`.
-pub fn supports_renderer(kind: Kind, renderer: Renderer) -> bool {
-    renderers(kind).contains(&renderer)
+#[cfg(all(feature = "shell-headless", not(feature = "renderer-software")))]
+fn software_all() -> &'static [Renderer] {
+    &[]
 }
 
-/// Description of one compiled backend and its runtime renderers.
+#[cfg(all(
+    feature = "shell-fb",
+    target_os = "linux",
+    feature = "renderer-software"
+))]
+fn software_visible() -> &'static [Renderer] {
+    &[Renderer::Software]
+}
+
+#[cfg(all(
+    feature = "shell-fb",
+    target_os = "linux",
+    not(feature = "renderer-software")
+))]
+fn software_visible() -> &'static [Renderer] {
+    &[]
+}
+
+#[cfg(all(feature = "shell-sdl3", feature = "renderer-wgpu"))]
+fn wgpu_all() -> &'static [Renderer] {
+    phoenix_renderer_wgpu::SUPPORTED_RENDERERS
+}
+
+#[cfg(all(feature = "shell-sdl3", not(feature = "renderer-wgpu")))]
+fn wgpu_all() -> &'static [Renderer] {
+    &[]
+}
+
+/// Returns `true` when `shell` is compiled in and supports `renderer`.
+pub fn supports(shell: ShellKind, renderer: Renderer) -> bool {
+    renderers_for(shell).contains(&renderer)
+}
+
+/// Default renderer for `shell` (first compiled compatible renderer).
+pub fn default_renderer(shell: ShellKind) -> Renderer {
+    renderers_for(shell)
+        .first()
+        .copied()
+        .unwrap_or(Renderer::Software)
+}
+
+/// One compiled shell with the renderers it supports in this binary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BackendInfo {
-    pub kind: Kind,
+pub struct ShellEntry {
+    pub shell: ShellKind,
     pub renderers: &'static [Renderer],
 }
 
-/// Lists every compiled backend with the renderers it actually supports.
-pub fn catalog() -> Vec<BackendInfo> {
-    available()
+/// Lists every compiled shell with its compatible renderers.
+pub fn catalog() -> Vec<ShellEntry> {
+    shells()
         .iter()
-        .map(|&kind| BackendInfo {
-            kind,
-            renderers: renderers(kind),
+        .map(|&shell| ShellEntry {
+            shell,
+            renderers: renderers_for(shell),
         })
         .collect()
 }
 
-pub fn open_video(kind: Kind, cfg: &Config) -> Result<Box<dyn Video>, String> {
-    let renderer = default_renderer(kind);
-    open_video_with(kind, renderer, cfg)
+/// Opens a shell (window, framebuffer or headless) from the compiled catalog.
+pub fn open_shell(shell: ShellKind, cfg: &Config) -> Result<Box<dyn Shell>, String> {
+    let _ = cfg;
+    match shell {
+        #[cfg(feature = "shell-headless")]
+        ShellKind::Headless => Ok(Box::new(phoenix_shell_headless::HeadlessShell::open(cfg)?)),
+        #[cfg(all(feature = "shell-fb", target_os = "linux"))]
+        ShellKind::Framebuffer => Ok(Box::new(phoenix_shell_fb::FbShell::open(
+            "/dev/fb0", &cfg.title,
+        )?)),
+        #[cfg(feature = "shell-sdl3")]
+        ShellKind::Sdl3 => Ok(Box::new(phoenix_shell_sdl3::Sdl3Shell::open(cfg)?)),
+        #[allow(unreachable_patterns)]
+        other => Err(format!(
+            "shell {other} is not compiled in (available: {})",
+            format_list(shells().iter().map(|shell| shell.id()))
+        )),
+    }
 }
 
-pub fn open_video_with(
-    kind: Kind,
+/// Opens a renderer for `shell`. `target` is the already-open matching shell
+/// (GPU renderers use its raw window handles); `cfg` carries preferences such
+/// as vsync.
+pub fn open_renderer(
+    shell: ShellKind,
     renderer: Renderer,
+    target: &dyn Shell,
     cfg: &Config,
-) -> Result<Box<dyn Video>, String> {
-    match kind {
-        #[cfg(all(feature = "fb", target_os = "linux"))]
-        Kind::Framebuffer => {
-            if renderer != Renderer::Software {
-                return Err(format!(
-                    "backend {kind} does not support renderer {renderer} (supported: {})",
-                    renderer_list(kind)
-                ));
-            }
-            Ok(Box::new(phoenix_backend_fb::FbVideo::open(
-                "/dev/fb0",
-                (cfg.logical.0 as u32, cfg.logical.1 as u32),
-                &cfg.title,
-            )?))
+) -> Result<Box<dyn RendererInstance>, String> {
+    let _ = (target, cfg);
+    let supported = renderers_for(shell);
+    if supported.is_empty() {
+        if !shells().contains(&shell) {
+            return Err(format!(
+                "shell {shell} is not compiled in (available: {})",
+                format_list(shells().iter().map(|shell| shell.id()))
+            ));
         }
-        #[cfg(feature = "headless")]
-        Kind::Headless => Ok(Box::new(
-            phoenix_backend_headless::HeadlessVideo::open_with(cfg, renderer)?,
-        )),
-        #[cfg(feature = "wgpu")]
-        Kind::Wgpu => Ok(Box::new(phoenix_backend_wgpu::WgpuVideo::open_with(
-            cfg, renderer,
-        )?)),
-        #[allow(unreachable_patterns)]
+        return Err(format!(
+            "no renderer is compiled in for shell {shell} (wanted {renderer})"
+        ));
+    }
+    if !supported.contains(&renderer) {
+        return Err(format!(
+            "shell {shell} does not support renderer {renderer} (supported: {})",
+            format_list(supported.iter().map(|renderer| renderer.id()))
+        ));
+    }
+    match renderer {
+        Renderer::Software | Renderer::Null => {
+            #[cfg(feature = "renderer-software")]
+            {
+                phoenix_renderer_software::open(renderer)
+            }
+            #[cfg(not(feature = "renderer-software"))]
+            {
+                Err(format!("renderer {renderer} is not compiled in"))
+            }
+        }
         other => {
-            let _ = (renderer, cfg);
-            Err(format!(
-                "backend {other} is not compiled in (available: {})",
-                format_available()
-            ))
+            #[cfg(feature = "renderer-wgpu")]
+            {
+                Ok(Box::new(phoenix_renderer_wgpu::WgpuRenderer::open(
+                    other, target, cfg,
+                )?))
+            }
+            #[cfg(not(feature = "renderer-wgpu"))]
+            {
+                Err(format!("renderer {other} is not compiled in"))
+            }
         }
     }
 }
 
-pub fn open_audio(kind: Kind, rate: u32, mix: MixFn) -> Result<Box<dyn Audio>, String> {
-    match kind {
-        #[cfg(feature = "headless")]
-        Kind::Headless => phoenix_backend_headless::HeadlessAudioFactory::open(rate, mix),
-        #[cfg(all(feature = "fb", target_os = "linux"))]
-        Kind::Framebuffer => phoenix_backend_fb::FbAudioFactory::open(rate, mix),
-        #[cfg(feature = "wgpu")]
-        Kind::Wgpu => phoenix_backend_wgpu::SdlAudioFactory::open(rate, mix),
+/// Opens an audio device for the given shell kind.
+pub fn open_audio(shell: ShellKind, rate: u32, mix: MixFn) -> Result<Box<dyn Audio>, String> {
+    match shell {
+        #[cfg(feature = "shell-headless")]
+        ShellKind::Headless => phoenix_shell_headless::HeadlessAudioFactory::open(rate, mix),
+        #[cfg(all(feature = "shell-fb", target_os = "linux"))]
+        ShellKind::Framebuffer => phoenix_shell_fb::FbAudioFactory::open(rate, mix),
+        #[cfg(feature = "shell-sdl3")]
+        ShellKind::Sdl3 => phoenix_shell_sdl3::Sdl3AudioFactory::open(rate, mix),
         #[allow(unreachable_patterns)]
         other => {
             let _ = (rate, mix);
             Err(format!(
-                "audio backend {other} is not compiled in (available: {})",
-                format_available()
+                "audio shell {other} is not compiled in (available: {})",
+                format_list(shells().iter().map(|shell| shell.id()))
             ))
         }
     }
 }
 
-fn format_available() -> String {
-    let names: Vec<&'static str> = available().iter().map(|kind| kind.id()).collect();
-    if names.is_empty() {
-        "none".to_owned()
-    } else {
-        names.join(", ")
-    }
-}
-
-#[cfg(all(feature = "fb", target_os = "linux"))]
-fn renderer_list(kind: Kind) -> String {
-    let names: Vec<&'static str> = renderers(kind)
-        .iter()
-        .map(|renderer| renderer.id())
-        .collect();
+fn format_list<'a>(items: impl Iterator<Item = &'a str>) -> String {
+    let names: Vec<&str> = items.collect();
     if names.is_empty() {
         "none".to_owned()
     } else {
@@ -169,85 +248,102 @@ fn renderer_list(kind: Kind) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn headless_is_available_by_default() {
-        assert!(is_available(Kind::Headless));
-        assert!(available().contains(&Kind::Headless));
+    struct DummyShell;
+
+    impl Shell for DummyShell {
+        fn kind(&self) -> ShellKind {
+            ShellKind::Headless
+        }
+        fn poll(&mut self, _input: &mut Input) {}
+        fn size(&self) -> (u32, u32) {
+            (8, 8)
+        }
+        fn title(&self) -> &str {
+            "test"
+        }
     }
 
     #[test]
-    fn planned_console_backends_are_reported_as_not_compiled() {
-        let config = Config::new("test", (8.0, 8.0));
-        let error = open_video(Kind::Ps5, &config)
-            .err()
-            .expect("ps5 backend is not compiled");
-        assert!(
-            error.contains("not compiled in"),
-            "unexpected error: {error}"
-        );
-    }
-
     #[cfg(feature = "headless")]
-    #[test]
-    fn opens_headless_video_and_audio() {
-        let config = Config::new("test", (8.0, 8.0));
-        let video = open_video(Kind::Headless, &config).expect("headless video");
-        assert_eq!(video.size(), (8, 8));
-        assert_eq!(video.title(), "test");
-        assert_eq!(video.renderer(), Renderer::Software);
+    fn headless_is_available_by_default_with_software_and_null() {
+        assert!(shells().contains(&ShellKind::Headless));
+        assert_eq!(
+            renderers_for(ShellKind::Headless),
+            &[Renderer::Software, Renderer::Null]
+        );
+        assert!(supports(ShellKind::Headless, Renderer::Software));
+        assert!(supports(ShellKind::Headless, Renderer::Null));
+        assert!(!supports(ShellKind::Headless, Renderer::Vulkan));
+        assert_eq!(default_renderer(ShellKind::Headless), Renderer::Software);
+        let catalog = catalog();
+        assert!(catalog
+            .iter()
+            .any(|entry| entry.shell == ShellKind::Headless
+                && entry.renderers.contains(&Renderer::Null)));
+    }
 
-        let audio = open_audio(Kind::Headless, 48_000, Box::new(|out| out.fill(0))).expect("audio");
+    #[test]
+    #[cfg(feature = "headless")]
+    fn opens_headless_shell_renderers_and_audio() {
+        let config = Config::new("test", (8.0, 8.0));
+        let shell = open_shell(ShellKind::Headless, &config).expect("headless shell");
+        assert_eq!(shell.size(), (8, 8));
+        assert_eq!(shell.title(), "test");
+
+        let renderer = open_renderer(
+            ShellKind::Headless,
+            Renderer::Software,
+            shell.as_ref(),
+            &config,
+        )
+        .expect("software renderer");
+        assert_eq!(renderer.renderer(), Renderer::Software);
+
+        let null_renderer =
+            open_renderer(ShellKind::Headless, Renderer::Null, shell.as_ref(), &config)
+                .expect("null renderer");
+        assert_eq!(null_renderer.renderer(), Renderer::Null);
+
+        let audio =
+            open_audio(ShellKind::Headless, 48_000, Box::new(|out| out.fill(0))).expect("audio");
         assert!(audio.latency() > 0.0);
     }
 
-    #[cfg(feature = "wgpu")]
     #[test]
-    fn wgpu_backend_is_cataloged_with_native_renderers() {
-        assert!(is_available(Kind::Wgpu));
-        let wgpu_renderers = renderers(Kind::Wgpu);
-        assert!(!wgpu_renderers.is_empty());
-        assert!(wgpu_renderers.contains(&default_renderer(Kind::Wgpu)));
-        assert!(!supports_renderer(Kind::Wgpu, Renderer::Software));
-        let catalog = catalog();
-        assert!(catalog.iter().any(|info| info.kind == Kind::Wgpu));
-
+    fn planned_targets_are_not_compiled() {
         let config = Config::new("test", (8.0, 8.0));
-        let error = open_video_with(Kind::Wgpu, Renderer::Gnm, &config)
+        let error = open_shell(ShellKind::Ps5, &config)
             .err()
-            .expect("gnm is not a wgpu renderer");
+            .expect("ps5 shell is not compiled");
+        assert!(error.contains("not compiled in"), "unexpected: {error}");
+        assert!(!supports(ShellKind::Ps5, Renderer::Gnm));
+        assert!(renderers_for(ShellKind::Ps5).is_empty());
+
+        let error = open_renderer(ShellKind::Headless, Renderer::Gnm, &DummyShell, &config)
+            .err()
+            .expect("gnm is not compatible with headless");
         assert!(
             error.contains("does not support renderer"),
             "unexpected: {error}"
         );
     }
 
-    #[cfg(feature = "headless")]
     #[test]
-    fn exposes_renderers_per_backend_and_selects_them() {
-        assert_eq!(
-            renderers(Kind::Headless),
-            &[Renderer::Software, Renderer::Null]
-        );
-        assert!(supports_renderer(Kind::Headless, Renderer::Null));
-        assert!(!supports_renderer(Kind::Ps5, Renderer::Gnm));
-        assert!(renderers(Kind::Ps5).is_empty());
-
+    #[cfg(feature = "wgpu")]
+    fn sdl3_shell_exposes_compiled_wgpu_renderers() {
+        assert!(shells().contains(&ShellKind::Sdl3));
+        let wgpu_renderers = renderers_for(ShellKind::Sdl3);
+        assert!(!wgpu_renderers.is_empty());
+        assert!(wgpu_renderers.contains(&default_renderer(ShellKind::Sdl3)));
+        assert!(!supports(ShellKind::Sdl3, Renderer::Software));
+        assert!(renderers().iter().any(|r| wgpu_renderers.contains(r)));
         let catalog = catalog();
-        assert!(catalog
-            .iter()
-            .any(|info| info.kind == Kind::Headless && info.renderers.contains(&Renderer::Null)));
+        assert!(catalog.iter().any(|entry| entry.shell == ShellKind::Sdl3));
 
-        let config = Config::new("renderers", (8.0, 8.0));
-        let null_video = open_video_with(Kind::Headless, Renderer::Null, &config).expect("null");
-        assert_eq!(null_video.renderer(), Renderer::Null);
-        assert_eq!(
-            null_video.supported_renderers(),
-            &[Renderer::Software, Renderer::Null]
-        );
-
-        let error = open_video_with(Kind::Headless, Renderer::Vulkan, &config)
+        let config = Config::new("test", (8.0, 8.0));
+        let error = open_renderer(ShellKind::Sdl3, Renderer::Gnm, &DummyShell, &config)
             .err()
-            .expect("vulkan is not a headless renderer");
+            .expect("gnm is not a wgpu renderer");
         assert!(
             error.contains("does not support renderer"),
             "unexpected: {error}"

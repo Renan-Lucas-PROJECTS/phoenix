@@ -1,0 +1,17 @@
+[package]
+name = "phoenix-shell-sdl3"
+description = "Phoenix shell: SDL3 window, input, fullscreen, raw window handles and audio device"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+phoenix-backend = { workspace = true }
+sdl3 = { version = "0.23", features = ["raw-window-handle", "build-from-source"] }
+raw-window-handle = "0.6"
+
+[lints]
+workspace = true

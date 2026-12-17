@@ -6,7 +6,7 @@
 //! headless captures, console drivers) without any OS window or imgui.
 //!
 //! ```ignore
-//! let mut dev = DevMenu::new(&[Kind::Wgpu], Kind::Wgpu, Renderer::Vulkan)
+//! let mut dev = DevMenu::new(&[ShellKind::Sdl3], ShellKind::Sdl3, Renderer::Vulkan)
 //!     .with_renderers(host.supported_renderers());
 //! // each frame, before the game update:
 //! let action = dev.update(ctx.input, ctx.previous);
@@ -21,7 +21,7 @@
 //! ```
 
 use font8x8::UnicodeFonts;
-use phoenix_backend::{Kind, Renderer};
+use phoenix_backend::{Renderer, ShellKind};
 use phoenix_core::color::{rgb, rgba, Color};
 use phoenix_core::geom::{rect, v2, Xform};
 use phoenix_core::gfx::{DrawList, Format, Texture};
@@ -31,7 +31,7 @@ use phoenix_core::input::{Input, Key, KEY_COUNT, PADS};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DevAction {
     None,
-    Backend(Kind),
+    Shell(ShellKind),
     Renderer(Renderer),
     Fullscreen(bool),
     Vsync(bool),
@@ -49,7 +49,7 @@ pub struct DevStats {
 /// Current menu settings (kept in sync with the host by the game).
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {
-    pub backend: Kind,
+    pub shell: ShellKind,
     pub renderer: Renderer,
     pub fullscreen: bool,
     pub vsync: bool,
@@ -122,7 +122,7 @@ pub struct DevMenu {
     font: Font,
     pub open: bool,
     select: usize,
-    available: &'static [Kind],
+    available: &'static [ShellKind],
     renderers: Option<&'static [Renderer]>,
     pub settings: Settings,
     pub stats: DevStats,
@@ -132,12 +132,12 @@ pub struct DevMenu {
 }
 
 impl DevMenu {
-    /// Creates the menu. `available` lists switchable backends; `backend` and
+    /// Creates the menu. `available` lists switchable shells; `shell` and
     /// `renderer` are the initial values. By default renderer choices come
-    /// from the planned `Kind::renderers()` catalog; use
+    /// from the planned `ShellKind::renderers()` catalog; use
     /// [`with_renderers`](Self::with_renderers) to pass the compiled
     /// capabilities (`Host::supported_renderers()`).
-    pub fn new(available: &'static [Kind], backend: Kind, renderer: Renderer) -> DevMenu {
+    pub fn new(available: &'static [ShellKind], shell: ShellKind, renderer: Renderer) -> DevMenu {
         DevMenu {
             font: Font::new(),
             open: false,
@@ -145,7 +145,7 @@ impl DevMenu {
             available,
             renderers: None,
             settings: Settings {
-                backend,
+                shell,
                 renderer,
                 fullscreen: false,
                 vsync: true,
@@ -165,7 +165,7 @@ impl DevMenu {
 
     fn renderer_options(&self) -> &'static [Renderer] {
         self.renderers
-            .unwrap_or_else(|| self.settings.backend.renderers())
+            .unwrap_or_else(|| self.settings.shell.renderers())
     }
 
     pub fn blocks_input(&self) -> bool {
@@ -218,18 +218,18 @@ impl DevMenu {
                 let i = self
                     .available
                     .iter()
-                    .position(|k| *k == self.settings.backend)
+                    .position(|k| *k == self.settings.shell)
                     .unwrap_or(0);
                 let n = self.available.len().max(1);
                 let j = if right { (i + 1) % n } else { (i + n - 1) % n };
-                self.settings.backend = self.available[j];
+                self.settings.shell = self.available[j];
                 if self.renderers.is_none() {
-                    let rs = self.settings.backend.renderers();
+                    let rs = self.settings.shell.renderers();
                     if !rs.contains(&self.settings.renderer) && !rs.is_empty() {
                         self.settings.renderer = rs[0];
                     }
                 }
-                return DevAction::Backend(self.settings.backend);
+                return DevAction::Shell(self.settings.shell);
             }
             1 if step => {
                 let rs = self.renderer_options();
@@ -305,7 +305,7 @@ impl DevMenu {
         ty = y + 18.0 * k;
 
         let rows = [
-            ("BACKEND", self.settings.backend.id().to_uppercase()),
+            ("SHELL", self.settings.shell.id().to_uppercase()),
             ("RENDERER", self.settings.renderer.id().to_uppercase()),
             (
                 "FULLSCREEN",
@@ -359,8 +359,8 @@ impl DevMenu {
                     self.stats.triangles, self.stats.batches
                 ),
                 format!(
-                    "BACKEND {}  {}",
-                    self.settings.backend.id(),
+                    "SHELL {}  {}",
+                    self.settings.shell.id(),
                     self.settings.renderer.id()
                 ),
             ];
@@ -394,7 +394,7 @@ mod tests {
 
     #[test]
     fn f1_toggles_and_esc_closes() {
-        let mut menu = DevMenu::new(&[Kind::Wgpu], Kind::Wgpu, Renderer::Vulkan)
+        let mut menu = DevMenu::new(&[ShellKind::Sdl3], ShellKind::Sdl3, Renderer::Vulkan)
             .with_renderers(&[Renderer::Vulkan, Renderer::WgpuGl]);
         let mut before = Input::default();
         let mut now = Input::default();
@@ -410,7 +410,7 @@ mod tests {
 
     #[test]
     fn cycles_compiled_renderers_and_requests_actions() {
-        let mut menu = DevMenu::new(&[Kind::Wgpu], Kind::Wgpu, Renderer::Vulkan)
+        let mut menu = DevMenu::new(&[ShellKind::Sdl3], ShellKind::Sdl3, Renderer::Vulkan)
             .with_renderers(&[Renderer::Vulkan, Renderer::WgpuGl]);
         menu.open = true;
         menu.select = 1;
@@ -431,7 +431,7 @@ mod tests {
     fn draws_visible_overlay() {
         let mut mem = vec![0u8; 1 << 20];
         let fba = FixedBufferAllocator::new(&mut mem);
-        let mut menu = DevMenu::new(&[Kind::Wgpu], Kind::Wgpu, Renderer::Vulkan);
+        let mut menu = DevMenu::new(&[ShellKind::Sdl3], ShellKind::Sdl3, Renderer::Vulkan);
         menu.open = true;
         let mut dl = DrawList::new(&fba, v2(320.0, 240.0));
         dl.rect(rect(0.0, 0.0, 320.0, 240.0), rgb(0.1, 0.2, 0.3));

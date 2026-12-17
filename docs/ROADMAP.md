@@ -5,13 +5,15 @@
 - [x] Freestanding core ported from Vigia (`alloc`, `mem`, `math`, `geom`,
       `math3d`, `color`, `input`, `audio`, `gfx` + software renderer,
       `scene3d`, `text`, `ui`, `light`, `parallel`)
-- [x] Host contract (`phoenix-backend`) with per-backend renderers, runtime
-      switching and a catalog extended for Android/PS5/Switch/Xbox
-- [x] Feature-gated registry (`phoenix-backends`) with `headless` and `fb`,
-      plus `catalog()`, `renderers(kind)` and `supports_renderer(kind, renderer)`
-- [x] Headless backend (memory + PPM) and Linux framebuffer backend ported
-- [x] Multi-renderer backend (headless: `Software` + `Null`) and runtime
-      renderer switching (`Video::set_renderer`, `Host::set_renderer`)
+- [x] ADR 0001 implemented: orthogonal `Shell` + `RendererInstance` contracts
+      (`ShellKind`/`Renderer`), independent registry catalogs (`shells()`,
+      `renderers_for(shell)`, `supports()`, `catalog()`, `open_shell()`,
+      `open_renderer()`, `open_audio()`), host composition with safe drop order
+- [x] Shells: `phoenix-shell-headless`, `phoenix-shell-fb`, `phoenix-shell-sdl3`
+      (window/input/fullscreen/raw handles + SDL3 audio)
+- [x] Renderers: `phoenix-renderer-software` (`Software`, `Null`) and
+      `phoenix-renderer-wgpu` (`Vulkan`, `WgpuGl`, `Dx12`/`Metal` per OS,
+      `WgpuOffscreen`); runtime `Host::set_renderer`/`set_vsync`
 - [x] `phoenix-host`: `Host`, `HostConfig`, `App`, `FrameCtx`, per-frame arena
 - [x] Portable execution model: `jobs::Executor`, `SerialExecutor`,
       `parallel::ThreadExecutor` (persistent Rayon pool), `Host<E>` executor
@@ -32,25 +34,19 @@
       `rust-toolchain.toml`, CI running the same tasks, Miri on the core
 - [x] Documentation in English with architecture, lineage, porting, safety and
       roadmap guides
-- [x] `backends/wgpu` for PC: SDL3 window/input + wgpu 31 renderer
-      (`Vulkan`, `WgpuGl`, plus `Dx12` on Windows and `Metal` on macOS),
-      runtime `set_renderer`/`set_vsync`, `WgpuOffscreen` RGBA8 readback,
-      offscreen tests, `wgpu` features in registry, host, umbrella and demo
-- [x] SDL3 `AudioFactory` (callback stream) for the wgpu backend
+- [x] PC wgpu path: `phoenix-shell-sdl3` + `phoenix-renderer-wgpu` (wgpu 31,
+      `Vulkan`/`WgpuGl`, plus `Dx12`/`Metal` per OS), `WgpuOffscreen` RGBA8
+      readback, offscreen tests, `wgpu` feature in registry/host/umbrella/demo
+- [x] SDL3 `AudioFactory` (callback stream) in the SDL3 shell
 - [x] `crates/phoenix-debug`: F1 developer overlay ported from `vigia/debug`,
       with compiled renderer choices and host-applied actions; umbrella feature
       `debug`
 
 ## Phase 1 — Shell × Renderer + real PC backends (next)
 
-- [ ] Implement ADR 0001: split `Shell`/`Surface` and `Renderer` in
-      `phoenix-backend`, two catalogs in `phoenix-backends`, composition in
-      `phoenix-host`; migrate `headless` and `fb` first
-- [ ] Port `vigia/platform/pc` to `backends/sdl3` as a shell and
-      `renderers/opengl` as a renderer (OpenGL 3.3/GLES + Software + Software
-      surface presenter); wire `Sdl3 + OpenGl`, `Sdl3 + Software`
-- [ ] Register `sdl3` and `opengl` in `phoenix-backends`, `phoenix-host`,
-      `phoenix` and `demo`; keep `set_renderer` switching at runtime
+- [ ] SDL3 CPU presenter (`present_pixels`) + native `renderers/opengl`
+      (OpenGL 3.3/GLES) so `Sdl3 + Software/OpenGl` compose like `Sdl3 + wgpu`
+- [ ] `renderers/opengl` native renderer alongside the wgpu GL backend
 - [ ] Port `examples/frame.rs` and `examples/parallel.rs`
 - [ ] CI job with SDL dummy video driver + windowed smoke test for SDL3/wgpu
 - [ ] wgpu backend polish: `Effect` shaders (GLSL→WGSL/naga or WGSL effects),
@@ -63,7 +59,7 @@
 - [x] Real `AudioFactory` in the SDL3-backed wgpu backend
 - [ ] ALSA/`cpal` alternative audio backend
 - [ ] Gamepads, relative mouse, custom cursor and input stamps in host/backends
-- [ ] Fullscreen and vsync in the host
+- [x] Fullscreen (`Shell::set_fullscreen`) and runtime vsync (`Host::set_vsync`)
 - [ ] Windowed integration tests for runtime renderer switching in real
       backends (SDL3 OpenGL ↔ software; wgpu Vulkan ↔ GL/D3D12/Metal)
 - [ ] Fixed-timestep simulation scheduler with interpolated rendering on top

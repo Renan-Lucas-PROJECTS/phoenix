@@ -1,18 +1,16 @@
-//! Linux framebuffer backend (`/dev/fb0`), no X11/Wayland/GPU.
+//! Linux framebuffer shell (`/dev/fb0`), no X11/Wayland/GPU.
 //!
-//! The game renders at its logical resolution and this backend scales it
-//! (nearest) into the framebuffer's BGR/ARGB rows. Input is empty for now;
-//! a game can still inject `Input` directly or pair it with evdev.
+//! The shell accepts finished CPU pixels from a renderer (normally the
+//! software renderer) and scales them (nearest) into the framebuffer's
+//! BGR/ARGB rows. Input is empty for now; a game can still inject `Input`
+//! directly or pair it with evdev.
 
 #![cfg(target_os = "linux")]
 
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;
 
-use phoenix_backend::{Effect, Frame};
-use phoenix_core::color::Color;
-use phoenix_core::gfx::soft::Target;
-use phoenix_core::input::Input;
+use phoenix_backend::{Audio, AudioFactory, Input, MixFn, Shell, ShellKind};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -92,22 +90,19 @@ impl Default for FbFix {
 const FBIOGET_VSCREENINFO: libc::c_ulong = 0x4600;
 const FBIOGET_FSCREENINFO: libc::c_ulong = 0x4602;
 
-pub struct FbVideo {
+pub struct FbShell {
     file: File,
     map: *mut u8,
     len: usize,
     screen: (u32, u32),
     bpp: u32,
     line: usize,
-    logical: (u32, u32),
-    px: Vec<u32>,
-    workers: usize,
     title: String,
 }
 
-impl FbVideo {
-    /// Opens `path` (usually `/dev/fb0`); `logical` is the game canvas.
-    pub fn open(path: &str, logical: (u32, u32), title: &str) -> Result<FbVideo, String> {
+impl FbShell {
+    /// Opens `path` (usually `/dev/fb0`).
+    pub fn open(path: &str, title: &str) -> Result<FbShell, String> {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -136,29 +131,23 @@ impl FbVideo {
             if map == libc::MAP_FAILED {
                 return Err("mmap /dev/fb0 failed".into());
             }
-            let (lw, lh) = logical;
-            Ok(FbVideo {
+            Ok(FbShell {
                 file,
                 map: map.cast(),
                 len,
                 screen: (vinfo.xres, vinfo.yres),
                 bpp: vinfo.bits_per_pixel,
                 line: finfo.line_length as usize,
-                logical,
-                px: vec![0u32; (lw * lh) as usize],
-                workers: phoenix_core::parallel::threads(),
                 title: title.into(),
             })
         }
     }
 
-    pub fn pixels(&self) -> &[u32] {
-        &self.px
-    }
-
-    fn blit(&mut self) {
+    fn blit(&mut self, pixels: &[u32], lw: usize, lh: usize) {
         let (sw, sh) = self.screen;
-        let (lw, lh) = (self.logical.0 as usize, self.logical.1 as usize);
+        if lw == 0 || lh == 0 || pixels.len() < lw * lh {
+            return;
+        }
         let scale = (sw as f32 / lw as f32).min(sh as f32 / lh as f32);
         let dw = (lw as f32 * scale) as usize;
         let dh = (lh as f32 * scale) as usize;
@@ -177,7 +166,7 @@ impl FbVideo {
                 }
                 for x in 0..dw {
                     let lx = (x as f32 / scale) as usize;
-                    let p = self.px[ly.min(lh - 1) * lw + lx.min(lw - 1)];
+                    let p = pixels[ly.min(lh - 1) * lw + lx.min(lw - 1)];
                     let off = row * self.line + (ox + x) * bpp;
                     if off + bpp > bytes.len() {
                         continue;
@@ -201,21 +190,12 @@ impl FbVideo {
     }
 }
 
-impl phoenix_backend::Video for FbVideo {
+impl Shell for FbShell {
+    fn kind(&self) -> ShellKind {
+        ShellKind::Framebuffer
+    }
+
     fn poll(&mut self, _input: &mut Input) {}
-
-    fn render(&mut self, frame: &Frame<'_, '_>, effects: &[Effect]) -> Result<(), String> {
-        let (w, h) = (self.logical.0 as usize, self.logical.1 as usize);
-        let mut target = Target::new(&mut self.px, w, h);
-        target.clear(Color::BLACK);
-        target.render_frame_parallel_with(frame, effects, self.workers);
-        Ok(())
-    }
-
-    fn present(&mut self) -> Result<(), String> {
-        self.blit();
-        Ok(())
-    }
 
     fn size(&self) -> (u32, u32) {
         self.screen
@@ -225,12 +205,15 @@ impl phoenix_backend::Video for FbVideo {
         &self.title
     }
 
-    fn capture(&mut self) -> Option<(Vec<u32>, u32, u32)> {
-        Some((self.px.clone(), self.logical.0, self.logical.1))
+    fn present_pixels(&mut self, pixels: &[u32], width: u32, height: u32) -> Result<(), String> {
+        if width > 0 && height > 0 {
+            self.blit(pixels, width as usize, height as usize);
+        }
+        Ok(())
     }
 }
 
-impl Drop for FbVideo {
+impl Drop for FbShell {
     fn drop(&mut self) {
         // SAFETY: `map`/`len` came from mmap in `open`.
         unsafe {
@@ -243,7 +226,7 @@ impl Drop for FbVideo {
 /// No audio device on a raw framebuffer; the game runs silently.
 pub struct FbAudio;
 
-impl phoenix_backend::Audio for FbAudio {
+impl Audio for FbAudio {
     fn latency(&self) -> f32 {
         0.0
     }
@@ -251,11 +234,8 @@ impl phoenix_backend::Audio for FbAudio {
 
 pub struct FbAudioFactory;
 
-impl phoenix_backend::AudioFactory for FbAudioFactory {
-    fn open(
-        _rate: u32,
-        _mix: phoenix_backend::MixFn,
-    ) -> Result<Box<dyn phoenix_backend::Audio>, String> {
+impl AudioFactory for FbAudioFactory {
+    fn open(_rate: u32, _mix: MixFn) -> Result<Box<dyn Audio>, String> {
         Err("framebuffer backend has no audio; use SDL/ALSA/PS2 audio".into())
     }
 }

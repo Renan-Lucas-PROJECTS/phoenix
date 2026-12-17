@@ -23,7 +23,7 @@ Tasks:
   ffi-smoke     Build libphoenix_ffi, compile examples/c/smoke.c and run it
   demo          Run phoenix-demo (extra args are forwarded, e.g. `cargo xtask demo fb`)
   demo-fb       Run phoenix-demo with the Linux framebuffer feature
-  demo-wgpu     Run phoenix-demo with the wgpu backend (optional args: frame count)
+  demo-wgpu     Run phoenix-demo with SDL3 shell + wgpu renderer (optional frame count)
   build         Build the whole workspace in release mode
   check         fmt-check + lint + test + core
   ci            check + freestanding + ffi-smoke
@@ -46,7 +46,7 @@ fn main() {
         "ffi-smoke" => ffi_smoke(&root),
         "demo" => demo(&root, &rest, None),
         "demo-fb" => demo(&root, &rest, Some("fb")),
-        "demo-wgpu" => demo(&root, &rest, Some("wgpu")),
+        "demo-wgpu" => demo(&root, &rest, Some("sdl3")),
         "build" => cargo(&root, &["build", "--workspace", "--release"]),
         "check" => check(&root),
         "ci" => ci(&root),
@@ -230,15 +230,20 @@ fn ffi_smoke(root: &Path) -> Result<(), String> {
     run(root, &binary.display().to_string(), &[])
 }
 
-fn demo(root: &Path, rest: &[String], backend: Option<&str>) -> Result<(), String> {
+fn demo(root: &Path, rest: &[String], shell: Option<&str>) -> Result<(), String> {
     let mut args: Vec<String> = vec!["run".to_owned(), "-p".to_owned(), "phoenix-demo".to_owned()];
-    if let Some(feature) = backend {
+    if let Some(feature) = shell {
         args.push("--features".to_owned());
-        args.push(feature.to_owned());
+        // Demo feature names are `fb` / `wgpu`; the shell name is `fb` / `sdl3`.
+        args.push(if feature == "sdl3" {
+            "wgpu".to_owned()
+        } else {
+            feature.to_owned()
+        });
     }
     args.push("--".to_owned());
-    if let Some(backend) = backend {
-        args.push(backend.to_owned());
+    if let Some(shell) = shell {
+        args.push(shell.to_owned());
         args.extend(rest.iter().cloned());
     } else {
         args.extend(rest.iter().cloned());

@@ -14,7 +14,7 @@ consoles**, in games as well as tools, dashboards, kiosks and utilities.
 | **One library** | Rust apps and games depend only on the `phoenix` umbrella crate and implement `App`. |
 | **Many backends, many renderers** | A backend is a crate; each backend can expose several renderers and switch between them at runtime. |
 | **Explicit native kernels** | SIMD, assembly and console microcode live in isolated audited islands behind safe signatures, each with a scalar reference and bit-exact tests. |
-| **Open boundaries** | A small host contract (`Video`/`Audio`), a compile-time backend registry and a stable C ABI for console or Android shells and other languages. |
+| **Open boundaries** | Separate `Shell`/`RendererInstance`/`Audio` contracts, a compile-time registry with two catalogs and a stable C ABI for console or Android shells and other languages. |
 
 > **Status:** functional professional skeleton. The Vigia core has been ported
 > with its test suite, the host runs headless and Linux framebuffer, and the
@@ -33,11 +33,17 @@ consoles**, in games as well as tools, dashboards, kiosks and utilities.
               crates/phoenix        umbrella library (rlib): core + host + contract + registry
               /               |                 \
    crates/phoenix-host   crates/phoenix-backend   crates/phoenix-backends
-   Host, App, arena      Video/Audio contract     available(), catalog(),
-   renderer switching    Kind, Renderer           renderers(kind), open_video_with()
-                              |                        |
-                       backends/*  (headless, fb, wgpu; planned: sdl3, android,
-                                    ps5, switch, xbox) — each with 1..N renderers
+   Host, App, arena      Shell + Renderer         shells(), renderers_for(shell),
+   renderer switching    + Audio contracts        supports(), catalog(), open_*
+                              |
+             +----------------+----------------+
+             |                                 |
+       backends/*  (shells)             renderers/*  (draw)
+       headless, fb, sdl3               software (Software/Null),
+       (planned: win32, x11, wayland,   wgpu (Vulkan/WgpuGl/Dx12/Metal)
+        android, ps2, ps3, ps5, ...)    (planned: opengl, gles, gs, rsx, gnm, nvn)
+             |                                 |
+             +----------------+----------------+
                               |
                        crates/phoenix-core   freestanding core: alloc, mem, math,
                                              geom, math3d, color, input, audio,
@@ -52,9 +58,10 @@ Three rules keep the design honest:
 1. **The core never knows the platform.** It receives `&dyn Allocator` and
    `Input`, records a `DrawList`, hands a read-only `gfx::Frame` to a
    `gfx::VideoDriver`, and mixes audio with `audio::Mixer`.
-2. **A backend is a crate, not a plugin.** It implements the small traits in
-   `phoenix-backend` and is selected by Cargo features in `phoenix-backends`.
-   No `dlopen`, no mutable global state.
+2. **Shell and renderer are separate crates, not plugins.** A shell owns the
+   window/surface/input (`Shell`), a renderer owns drawing (`RendererInstance`);
+   both are selected independently by Cargo features in `phoenix-backends`. No
+   `dlopen`, no mutable global state.
 3. **Apps only implement `App`.** `update` and `draw` stay identical across
    backends; the host owns the loop, the per-frame arena, input snapshots and
    renderer switching.
@@ -70,7 +77,7 @@ Parallel work never calls threads directly. The engine describes work through
 - **`parallel::ThreadExecutor`** — persistent Rayon pool for PC/Android-class
   hosts; the default executor owned by `Host` when `parallel` is enabled.
 - **Console shells** inject their own executor through
-  `Host::with_video_and_executor`: on the PS3 Cell this can fan chunks out to
+  `Host::with_backends_and_executor`: on the PS3 Cell this can fan chunks out to
   PPE threads and SPE kernels; on the PS2 it stays serial while hot loops are
   offloaded to VU microcode/DMA.
 
@@ -145,7 +152,7 @@ impl App for MyApp {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let config = HostConfig::new(Kind::Headless, WindowConfig::new("MyApp", (320.0, 180.0)))
+    let config = HostConfig::new(ShellKind::Headless, WindowConfig::new("MyApp", (320.0, 180.0)))
         .with_max_frames(3);
     let mut host = Host::new(config)?;
     host.run(&mut MyApp)?;
@@ -156,55 +163,66 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 `phoenix` re-exports the core modules (`color`, `geom`, `input`, `math`, `alloc`,
 `mem` and the opt-in `gfx`, `audio`, `ui`, `text`, `scene3d`, `light`), the host
 (`App`, `FrameCtx`, `Host`, `HostConfig`, `HostError`), the backend contract
-(`phoenix::backend`) and the registry (`phoenix::backends`).
+(`phoenix::backend`) and the registry (`phoenix::backends`: `shells()`, `renderers_for(shell)`, `supports()`, `catalog()`, `open_shell()`, `open_renderer()`).
 
 Features: `gfx`, `audio`, `math3d`, `scene3d`, `text`, `ui`, `light`,
 `simd` (default via umbrella), `parallel` (default via umbrella), `debug`
-(default via umbrella), `headless` (default via umbrella), `fb`, `wgpu`. A tiny app can start with
+(default via umbrella), `headless` (default via umbrella: headless shell +
+software renderer), `fb` (framebuffer shell + software renderer), `wgpu`
+(SDL3 shell + wgpu renderer). Granular features `shell-*` / `renderer-*` let
+you compose custom sets. A tiny app can start with
 `default-features = false, features = ["gfx", "headless"]`.
 
-## Backends and renderers
+## Shells and renderers
 
-Each backend declares the renderers it can actually run; the registry reports
-what is compiled into the binary and the host can switch renderers at runtime
-without reopening a window.
+Phoenix separates **shells** (window/framebuffer/headless: input, lifecycle,
+surface and presentation) from **renderers** (drawing the core `Frame`), and
+the host composes any compatible pair (ADR 0001). The registry reports what is
+compiled and compatible, and renderers can be switched at runtime without
+reopening the window.
 
-| Backend (`Kind`) | State | Runtime renderers | Planned renderers |
+| Shell (`ShellKind`) | State | Compatible renderers today | Planned |
 | --- | --- | --- | --- |
-| `Headless` | Available now | `Software`, `Null` | — |
-| `Framebuffer` (`fb`) | Available now (Linux) | `Software` | — |
-| `Sdl3` | Roadmap | — | `OpenGl`, `Software` |
-| `Sdl2` | Roadmap | — | `Software` |
-| `Wgpu` | Available now (PC) | `Vulkan`, `WgpuGl` (plus `Dx12` on Windows, `Metal` on macOS) | `WebGpu` (web targets) |
+| `Headless` | Available | `Software`, `Null` | — |
+| `Framebuffer` (`fb`) | Available (Linux) | `Software` | — |
+| `Sdl3` | Available (PC) | `Vulkan`, `WgpuGl` (+ `Dx12` Windows, `Metal` macOS) via wgpu renderer | native `OpenGl`/`Software` presenter |
+| `Sdl2` | Roadmap | — | `OpenGl`, `Software` |
+| `Win32` / `X11` / `Wayland` | Roadmap | — | `Vulkan`, `OpenGl`, `Gles`/`WgpuGl`, `Software` |
 | `Android` | Roadmap | — | `Vulkan`, `Gles` |
-| `Ps5` | Roadmap (NDA) | — | `Gnm` |
-| `Switch` | Roadmap (NDA) | — | `Nvn` |
-| `Xbox` | Roadmap (NDA) | — | `Dx12` |
+| `Ps2` / `Ps3` | Roadmap | — | `Gs`/`Software`, `Rsx`/`Software` |
+| `Ps5` / `Switch` / `Xbox` | Roadmap (NDA) | — | `Gnm`, `Nvn`, `Dx12` |
+
+Renderer crates: `phoenix-renderer-software` provides `Software` and `Null`;
+`phoenix-renderer-wgpu` provides `Vulkan`, `WgpuGl` (+ `Dx12`/`Metal` per OS)
+and `WgpuOffscreen` for tests.
 
 ```rust
 use phoenix::backends;
 use phoenix::prelude::*;
 
 // Discover compiled capabilities:
-for info in backends::catalog() {
-    println!("{} -> {:?}", info.kind, info.renderers);
+for entry in backends::catalog() {
+    println!("shell {} -> renderers {:?}", entry.shell, entry.renderers);
 }
-assert!(backends::supports_renderer(Kind::Headless, Renderer::Null));
+assert!(backends::supports(ShellKind::Headless, Renderer::Null));
 
-// Choose backend and renderer when opening:
-let config = HostConfig::new(Kind::Headless, WindowConfig::new("App", (320.0, 180.0)))
+// Compose shell + renderer when opening:
+let config = HostConfig::new(ShellKind::Headless, WindowConfig::new("App", (320.0, 180.0)))
     .with_renderer(Renderer::Software);
 let mut host = Host::new(config)?;
 
-// Switch at runtime (e.g. Software <-> Null, or OpenGL <-> Software):
+// Switch renderer at runtime (e.g. Software <-> Null, Vulkan <-> WgpuGl):
 host.set_renderer(Renderer::Null)?;
 assert_eq!(host.renderer(), Renderer::Null);
+// The shell is independent of the renderer:
+let _ = host.shell().title();
 ```
 
-In the headless backend, `Software` rasterizes through `gfx::soft::Target` while
-`Null` discards the frame and leaves a zeroed capture — handy for logic/audio
-tests and benchmarks. The same shape applies to SDL3 (OpenGL/software) and wgpu
-(Vulkan/D3D12/Metal/WebGPU) once ported.
+With the `Headless` shell, `Software` rasterizes through `gfx::soft::Target`
+and `Null` discards the frame (zeroed capture) — handy for logic/audio tests
+and benchmarks. With the `Sdl3` shell, the wgpu renderer creates its own
+surface from `Shell::window_handles()`; `open_renderer` validates compatibility
+through the registry before constructing it.
 
 ## Workspace layout
 
@@ -215,14 +233,17 @@ phoenix-engine/
 │   ├── phoenix-core/        freestanding core (no_std, no global allocator)
 │   ├── phoenix-kernels/     audited native kernels (scalar + SIMD/asm islands)
 │   ├── phoenix-debug/       F1 developer overlay (backend/renderer, fullscreen, vsync, stats)
-│   ├── phoenix-backend/     host contract: Video, Audio, AudioFactory, Kind, Renderer
-│   ├── phoenix-backends/    feature-gated backend registry and renderer catalog
-│   ├── phoenix-host/        Host, App, FrameCtx, per-frame arena, renderer switching
+│   ├── phoenix-backend/     contracts: Shell, RendererInstance, Audio, ShellKind, Renderer
+│   ├── phoenix-backends/    registry: shells(), renderers_for(shell), open_shell/renderer/audio
+│   ├── phoenix-host/        Host composing shell + renderer, App, arena, switching
 │   └── phoenix-ffi/         stable C ABI (include/phoenix.h, cbindgen.toml)
-├── backends/
-│   ├── headless/            in-memory software renderer + PPM capture (Software, Null)
-│   ├── fb/                  Linux framebuffer /dev/fb0 (Software)
-│   └── wgpu/                SDL3 window/input + wgpu renderer (Vulkan/Dx12/Metal/GL) + offscreen
+├── backends/                shells
+│   ├── headless/            windowless shell (deterministic tests/CI)
+│   ├── fb/                  Linux framebuffer /dev/fb0 shell (CPU presenter)
+│   └── sdl3/                SDL3 window/input/fullscreen/raw handles + SDL3 audio
+├── renderers/               renderers
+│   ├── software/            CPU rasterizer (Software) + Null
+│   └── wgpu/                wgpu 31 renderer (Vulkan/WgpuGl/Dx12/Metal) + WgpuOffscreen
 ├── apps/
 │   └── demo/                reference app built only on the `phoenix` crate
 ├── examples/c/smoke.c       C ABI smoke test
@@ -245,7 +266,7 @@ Everything is driven by Cargo:
 | `cargo xtask core` | Core feature matrix and umbrella feature checks |
 | `cargo xtask freestanding` | `thumbv7em-none-eabi` check of the freestanding core |
 | `cargo xtask ffi-smoke` | Build `libphoenix_ffi`, compile and run the C smoke test |
-| `cargo xtask demo` / `demo-fb` / `demo-wgpu` | Run the reference app (headless, framebuffer or wgpu window) |
+| `cargo xtask demo` / `demo-fb` / `demo-wgpu` | Run the demo with `headless+software`, `fb+software` or `sdl3+wgpu` |
 | `cargo xtask build` | Release build |
 | `cargo xtask check` / `ci` | Local gate; `ci` also runs freestanding and C smoke |
 
@@ -257,13 +278,13 @@ files to maintain.
 | Vigia | Phoenix | State |
 | --- | --- | --- |
 | `vigia` core (`src/`) | `phoenix-core` | Ported with tests |
-| `vigia-backend` | `phoenix-backend` | Ported, plus per-backend renderers, runtime switching and an extended catalog |
-| `vigia-backends` | `phoenix-backends` | Ported, plus `catalog()`, `renderers(kind)`, `supports_renderer` |
-| `vigia-backend-headless` | `phoenix-backend-headless` | Ported; PNG replaced by dependency-free PPM; `Software` + `Null` renderers |
-| `vigia-backend-fb` | `phoenix-backend-fb` | Ported |
+| `vigia-backend` | `phoenix-backend` | Replaced monolith `Video` by orthogonal `Shell` + `RendererInstance` contracts (ADR 0001) with `ShellKind`/`Renderer` catalogs |
+| `vigia-backends` | `phoenix-backends` | Independent shell and renderer catalogs: `shells()`, `renderers_for(shell)`, `supports()`, `catalog()`, `open_shell()`, `open_renderer()`, `open_audio()` |
+| `vigia-backend-headless` | `phoenix-shell-headless` + `phoenix-renderer-software` | Shell/audio ported; software/Null renderers live in their own renderer crate |
+| `vigia-backend-fb` | `phoenix-shell-fb` | Ported as a shell with a `present_pixels` CPU presenter |
 | `debug` (F1 dev menu, `font8x8`) | `crates/phoenix-debug` | Ported: F1 overlay on the game's `DrawList`, compiled renderer choices, actions applied by the host |
 | `platform/pc`, `sdl2` | — | On the roadmap, to be ported on top of `phoenix-host` |
-| `backends/wgpu` | `phoenix-backend-wgpu` | Available now for PC: SDL3 window/input + wgpu 31 (Vulkan/Dx12/Metal/GL), runtime renderer/vsync switching, SDL3 audio output, offscreen readback; effects shaders pending |
+| `backends/wgpu` | `phoenix-shell-sdl3` + `phoenix-renderer-wgpu` | Split into SDL3 shell (window/input/fullscreen/raw handles/audio) and wgpu 31 renderer (Vulkan/WgpuGl/Dx12/Metal, vsync, `WgpuOffscreen`); effects shaders pending |
 | — | `phoenix` umbrella | New: one library for apps and games |
 | — | `phoenix-host` | New: portable frame loop, arena, `App`, renderer switching |
 | — | `phoenix-kernels` | New: audited native kernels (safe API, scalar reference, SIMD/asm islands) |
@@ -277,8 +298,9 @@ The full accounting — what was copied, adapted, added or deferred — is in
 - `unsafe_code` is denied workspace-wide. The only audited exceptions are
   `phoenix-core::alloc`/`mem`, `phoenix-kernels` (native SIMD kernels with
   scalar references and bit-exact tests), the Linux framebuffer backend
-  (ioctls/mmap), the wgpu backend (a single raw-window-handle block for SDL3
-  surface creation, with drop order enforced by fields) and the C ABI crate.
+  (ioctls/mmap), `phoenix-renderer-wgpu` (a single raw-window-handle block
+  creating the surface from `Shell::window_handles()`; the host drops the
+  renderer before the shell) and the C ABI crate.
   `unsafe_op_in_unsafe_fn` is denied everywhere.
 - No global allocator, no `static mut`, no locks in the core; the optional
   `parallel` layer relies on `std::thread::scope` and disjoint slices.
@@ -286,7 +308,7 @@ The full accounting — what was copied, adapted, added or deferred — is in
   never crosses the FFI boundary.
 - Consoles are reached through the freestanding core plus the C ABI: a thin
   C/C++ shell built with the official SDK (under NDA) drives the host or
-  implements `Video`/`VideoDriver` over the same `Frame`.
+  implements `Shell`/`RendererInstance`/`VideoDriver` over the same `Frame`.
 
 See [`docs/SAFETY.md`](docs/SAFETY.md) and [`docs/PORTING.md`](docs/PORTING.md).
 

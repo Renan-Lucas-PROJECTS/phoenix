@@ -52,7 +52,7 @@ locality (rows for band rendering, jobs for task parallelism).
 (`Host<E: Executor = DefaultExecutor>`; with feature `parallel` the default is
 `ThreadExecutor`) and exposes it via `Host::executor()`/`executor_mut()`.
 Consoles and tests inject their own executor with
-`Host::with_video_and_executor`.
+`Host::with_backends_and_executor`.
 
 ### 4. Console executors live in the shell
 
