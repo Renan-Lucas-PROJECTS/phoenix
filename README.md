@@ -27,7 +27,7 @@ consoles**, in games as well as tools, dashboards, kiosks and utilities.
 ## Architecture at a glance
 
 ```text
-                 apps/* (e.g. sandbox)  ->  depend only on `phoenix`
+                 apps/* (e.g. demo)  ->  depend only on `phoenix`
                               |
               crates/phoenix        umbrella library (rlib): core + host + contract + registry
               /               |                 \
@@ -101,9 +101,9 @@ Cargo crate, `xtask`:
 
 ```sh
 cargo xtask help              # list every workspace task
-cargo xtask sandbox           # 3 headless frames + target/sandbox.ppm
-cargo xtask sandbox-wgpu      # real SDL3 window with wgpu (close to exit)
-cargo xtask sandbox-wgpu 60   # run exactly 60 frames and exit
+cargo xtask demo           # 3 headless frames + target/demo.ppm
+cargo xtask demo-wgpu      # real SDL3 window with wgpu (close to exit)
+cargo xtask demo-wgpu 60   # run exactly 60 frames and exit
 cargo xtask check             # fmt-check + lint + tests + core feature matrix
 cargo xtask ci                # check + freestanding core + C ABI smoke test
 cargo xtask ffi-smoke         # build libphoenix_ffi and run examples/c/smoke.c
@@ -115,7 +115,7 @@ The wgpu backend builds SDL3 from source through `sdl3`'s `build-from-source`
 feature, so a clean build needs CMake, a C compiler and the usual Linux
 X11/Wayland development headers (or the equivalent Windows/macOS toolchain).
 
-Convenience aliases live in `.cargo/config.toml`: `cargo sandbox`,
+Convenience aliases live in `.cargo/config.toml`: `cargo demo`,
 `cargo lint` and `cargo test-all`.
 
 ## Build your first app
@@ -222,7 +222,7 @@ phoenix-engine/
 │   ├── fb/                  Linux framebuffer /dev/fb0 (Software)
 │   └── wgpu/                SDL3 window/input + wgpu renderer (Vulkan/Dx12/Metal/GL) + offscreen
 ├── apps/
-│   └── sandbox/             reference app built only on the `phoenix` crate
+│   └── demo/                reference app built only on the `phoenix` crate
 ├── examples/c/smoke.c       C ABI smoke test
 ├── xtask/                   workspace automation (`cargo xtask ...`)
 ├── docs/                    architecture, targets, PS2 GS driver, lineage, porting, safety, roadmap, adr/
@@ -243,7 +243,7 @@ Everything is driven by Cargo:
 | `cargo xtask core` | Core feature matrix and umbrella feature checks |
 | `cargo xtask freestanding` | `thumbv7em-none-eabi` check of the freestanding core |
 | `cargo xtask ffi-smoke` | Build `libphoenix_ffi`, compile and run the C smoke test |
-| `cargo xtask sandbox` / `sandbox-fb` / `sandbox-wgpu` | Run the reference app (headless, framebuffer or wgpu window) |
+| `cargo xtask demo` / `demo-fb` / `demo-wgpu` | Run the reference app (headless, framebuffer or wgpu window) |
 | `cargo xtask build` | Release build |
 | `cargo xtask check` / `ci` | Local gate; `ci` also runs freestanding and C smoke |
 

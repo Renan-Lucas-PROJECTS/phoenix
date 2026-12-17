@@ -22,7 +22,7 @@ to a target means choosing one of three boundaries:
 
 | Target | Threads | Video | State |
 | --- | --- | --- | --- |
-| Headless (CI/tests/sandbox) | `parallel` | `phoenix-backend-headless` | Works today |
+| Headless (CI/tests/demo) | `parallel` | `phoenix-backend-headless` | Works today |
 | Linux framebuffer | `parallel` | `phoenix-backend-fb` (`/dev/fb0`) | Works today |
 | PC SDL3 + OpenGL/software | `parallel` | `backends/sdl3` | Roadmap |
 | PC wgpu (Vulkan/D3D12/Metal) | `parallel` | `backends/wgpu` | Roadmap |

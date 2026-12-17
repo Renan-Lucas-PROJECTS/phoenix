@@ -15,7 +15,7 @@ selects the renderer when opening.
 
 | Crate | Kind | Runtime renderers | State |
 | --- | --- | --- | --- |
-| `phoenix-backend-headless` | `Headless` | `Software`, `Null` | Complete (CI, tests, sandbox) |
+| `phoenix-backend-headless` | `Headless` | `Software`, `Null` | Complete (CI, tests, demo) |
 | `phoenix-backend-fb` | `Framebuffer` | `Software` | Ported from Vigia (`/dev/fb0`) |
 | `phoenix-backend-wgpu` | `Wgpu` | `Vulkan`, `WgpuGl` (+ `Dx12` on Windows, `Metal` on macOS) | Available now for PC: SDL3 window/input + wgpu 31 + `WgpuOffscreen` readback; effects/audio pending |
 | `phoenix-backend-sdl3` (planned) | `Sdl3` | `OpenGl`, `Software` | Dedicated SDL3 OpenGL/software backend |
@@ -30,11 +30,11 @@ comes from the registry: `phoenix_backends::renderers(kind)` returns an empty
 slice for backends not compiled into the binary.
 
 Enable the PC wgpu backend with the `wgpu` feature (registry, host, umbrella
-and sandbox all forward it) and try it with:
+and demo all forward it) and try it with:
 
 ```sh
-cargo xtask sandbox-wgpu       # opens a real SDL3 window using wgpu
-cargo xtask sandbox-wgpu 60    # renders 60 frames and exits
+cargo xtask demo-wgpu       # opens a real SDL3 window using wgpu
+cargo xtask demo-wgpu 60    # renders 60 frames and exits
 ```
 
 Backends live in `backends/`; the host contract is `crates/phoenix-backend` and

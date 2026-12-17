@@ -1,6 +1,6 @@
 [package]
-name = "phoenix-sandbox"
-description = "Phoenix Engine reference app: minimal App built only on the `phoenix` library crate"
+name = "phoenix-demo"
+description = "Phoenix Engine reference app (demo): minimal App built only on the `phoenix` library crate"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

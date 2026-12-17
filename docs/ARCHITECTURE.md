@@ -260,7 +260,7 @@ host.set_renderer(Renderer::Software)?; // runtime switch
 3. In `phoenix-backends`, add the feature, the optional dependency, and arms in
    `available()`, `renderers(kind)`, `open_video_with()` and `open_audio()`.
 4. Forward the feature in `phoenix-host`, the `phoenix` umbrella and
-   `phoenix-sandbox`; keep `Kind::renderers()` as the planned catalog.
+   `phoenix-demo`; keep `Kind::renderers()` as the planned catalog.
 5. Add tests (open per renderer, runtime switch, invalid renderer) and update
    `backends/README.md`.
 

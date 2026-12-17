@@ -2,10 +2,10 @@
 #
 # Workspace automation lives in the `xtask` crate: `cargo xtask <task>`.
 # Run `cargo xtask help` to list tasks (check, ci, core, freestanding,
-# ffi-smoke, sandbox, build, ...).
+# ffi-smoke, demo, build, ...).
 
 [alias]
 xtask = "run --quiet --package xtask --"
-sandbox = "run --package phoenix-sandbox --"
+demo = "run --package phoenix-demo --"
 lint = "clippy --workspace --all-targets --all-features -- -D warnings"
 test-all = "test --workspace --all-features"

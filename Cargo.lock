@@ -707,6 +707,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-demo"
+version = "0.1.0"
+dependencies = [
+ "phoenix",
+]
+
+[[package]]
 name = "phoenix-ffi"
 version = "0.1.0"
 dependencies = [
@@ -727,13 +734,6 @@ dependencies = [
 [[package]]
 name = "phoenix-kernels"
 version = "0.1.0"
-
-[[package]]
-name = "phoenix-sandbox"
-version = "0.1.0"
-dependencies = [
- "phoenix",
-]
 
 [[package]]
 name = "pin-project-lite"

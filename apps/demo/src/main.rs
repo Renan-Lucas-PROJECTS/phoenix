@@ -1,11 +1,11 @@
-//! Phoenix Sandbox: the smallest possible application built **only** on the
+//! Phoenix Demo: the smallest possible application built **only** on the
 //! `phoenix` library crate (the same crate any app or game depends on).
 //!
 //! Default run uses the headless backend (deterministic, 3 frames) and writes
-//! `target/sandbox.ppm`. Try another compiled backend with:
+//! `target/demo.ppm`. Try another compiled backend with:
 //!
 //! ```text
-//! cargo run -p phoenix-sandbox --features fb -- fb
+//! cargo run -p phoenix-demo --features fb -- fb
 //! ```
 
 use std::io::Write;
@@ -15,12 +15,12 @@ use phoenix::backends;
 use phoenix::prelude::*;
 
 #[derive(Default)]
-struct SandboxApp {
+struct DemoApp {
     updates: u32,
     frames: Vec<u64>,
 }
 
-impl App for SandboxApp {
+impl App for DemoApp {
     fn update(&mut self, ctx: &FrameCtx<'_>) {
         self.updates += 1;
         self.frames.push(ctx.frame);
@@ -71,7 +71,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .parse()?;
     let frames: Option<u64> = args.next().and_then(|value| value.parse().ok());
 
-    let mut window = WindowConfig::new("Phoenix Sandbox", (320.0, 180.0));
+    let mut window = WindowConfig::new("Phoenix Demo", (320.0, 180.0));
     // Windowed backends scale the 320x180 logical canvas to a 3x window.
     window.width = 960;
     window.height = 540;
@@ -87,7 +87,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let mut host = Host::new(config)?;
-    let mut app = SandboxApp::default();
+    let mut app = DemoApp::default();
 
     println!(
         "Phoenix {} | backend={} ({}) | canvas={:?}",
@@ -122,7 +122,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     if let Some((px, w, h)) = host.capture() {
-        let out = Path::new("target/sandbox.ppm");
+        let out = Path::new("target/demo.ppm");
         if let Some(parent) = out.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -135,7 +135,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("sandbox error: {error}");
+        eprintln!("demo error: {error}");
         std::process::exit(1);
     }
 }

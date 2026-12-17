@@ -187,7 +187,7 @@ that module and its API for compatibility, and adds a portable layer on top:
 - features mirror the core (`gfx`, `audio`, `math3d`, `scene3d`, `text`, `ui`,
   `light`, `parallel`) and forward host features (`headless`, `fb`);
   `default-features = false` yields a minimal app;
-- `apps/sandbox` now depends **only** on `phoenix`, proving the umbrella is
+- `apps/demo` now depends **only** on `phoenix`, proving the umbrella is
   enough for a complete app.
 
 ### `crates/phoenix-ffi` (new layer)
@@ -213,7 +213,7 @@ that module and its API for compatibility, and adds a portable layer on top:
   aliases in `.cargo/config.toml` and a pinned `rust-toolchain.toml`
   (components plus the `thumbv7em-none-eabi` target);
 - `xtask` tasks: `fmt`, `fmt-check`, `lint`, `test`, `core`, `freestanding`,
-  `ffi-smoke`, `sandbox`, `sandbox-fb`, `build`, `check`, `ci`;
+  `ffi-smoke`, `demo`, `demo-fb`, `demo-wgpu`, `build`, `check`, `ci`;
 - documentation adds `docs/TARGETS.md` (PC/Android/PS2/PS3/PS5/Switch/Xbox
   constraints and portability rules) and ADRs under `docs/adr/` (0001 shell ×
   renderer separation, 0002 portable execution model);
@@ -221,8 +221,8 @@ that module and its API for compatibility, and adds a portable layer on top:
   the core feature matrix, umbrella feature checks, `cargo check` of the core on
   `thumbv7em-none-eabi` (proof it remains freestanding), and the C ABI smoke
   test, plus Miri on the featureless core;
-- `apps/sandbox`: reference app that depends only on `phoenix`, runs 3 headless
-  frames, prints the backend/renderer catalog, and writes `target/sandbox.ppm`
+- `apps/demo`: reference app that depends only on `phoenix`, runs 3 headless
+  frames, prints the backend/renderer catalog, and writes `target/demo.ppm`
   (another compiled backend can be selected via argument).
 
 ## Not ported yet (roadmap)

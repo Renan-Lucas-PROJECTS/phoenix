@@ -50,7 +50,7 @@ context, software needs only a pixel buffer). Renderers can also be created
 with an offscreen target, independent of any shell.
 
 The existing `Video` trait stays as a thin adapter until the refactor is
-complete, so the headless, framebuffer, FFI smoke test and sandbox keep
+complete, so the headless, framebuffer, FFI smoke test and demo keep
 working during the migration.
 
 ## Consequences
@@ -68,7 +68,7 @@ working during the migration.
 **Negative / cost**
 
 - `phoenix-backend`, `phoenix-backends`, `phoenix-host`, `phoenix-ffi`, the
-  `phoenix` umbrella and the sandbox need one coordinated refactor.
+  `phoenix` umbrella and the demo need one coordinated refactor.
 - Renderer compatibility rules must be explicit (context creation, surface
   formats, sRGB, vsync).
 - A small amount of adapter code bridges windowing details (resize, DPI,

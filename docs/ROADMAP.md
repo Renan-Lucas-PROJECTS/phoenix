@@ -27,7 +27,7 @@
       benchmarks against GSkit-style drivers
 - [x] Umbrella library `phoenix` (rlib) as the single dependency for apps/games
 - [x] `phoenix-ffi`: `phx_*` C ABI, `include/phoenix.h`, C smoke test
-- [x] `apps/sandbox` built only on the `phoenix` crate
+- [x] `apps/demo` built only on the `phoenix` crate
 - [x] Cargo-native workflow: `xtask`, `.cargo/config.toml` aliases,
       `rust-toolchain.toml`, CI running the same tasks, Miri on the core
 - [x] Documentation in English with architecture, lineage, porting, safety and
@@ -35,7 +35,7 @@
 - [x] `backends/wgpu` for PC: SDL3 window/input + wgpu 31 renderer
       (`Vulkan`, `WgpuGl`, plus `Dx12` on Windows and `Metal` on macOS),
       runtime `set_renderer`, `WgpuOffscreen` RGBA8 readback, offscreen tests,
-      `wgpu` features in registry, host, umbrella and sandbox
+      `wgpu` features in registry, host, umbrella and demo
 
 ## Phase 1 — Shell × Renderer + real PC backends (next)
 
@@ -46,7 +46,7 @@
       `renderers/opengl` as a renderer (OpenGL 3.3/GLES + Software + Software
       surface presenter); wire `Sdl3 + OpenGl`, `Sdl3 + Software`
 - [ ] Register `sdl3` and `opengl` in `phoenix-backends`, `phoenix-host`,
-      `phoenix` and `sandbox`; keep `set_renderer` switching at runtime
+      `phoenix` and `demo`; keep `set_renderer` switching at runtime
 - [ ] Port the F1 dev menu from `vigia/debug` to `crates/phoenix-debug`
 - [ ] Port `examples/frame.rs` and `examples/parallel.rs`
 - [ ] CI job with SDL dummy video driver + windowed smoke test for SDL3/wgpu
