@@ -1,0 +1,16 @@
+[package]
+name = "phoenix-backend-headless"
+description = "Phoenix backend: no window, renders to memory (CI, tests, screenshots)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+phoenix-core = { workspace = true, features = ["gfx", "audio", "parallel"] }
+phoenix-backend = { workspace = true }
+
+[lints]
+workspace = true

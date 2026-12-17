@@ -1,0 +1,35 @@
+[package]
+name = "phoenix-core"
+description = "Phoenix core: freestanding (no_std, no alloc, no unsafe) engine core, derived from Vigia"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[features]
+# The core (alloc/mem/math/geom/color/input) is always built. Everything else
+# is opt-in so a tiny game or console target can drop what it does not use.
+default = ["gfx", "audio", "math3d", "scene3d", "text", "ui", "light"]
+gfx = []
+audio = []
+math3d = []
+scene3d = ["gfx", "math3d"]
+text = ["gfx"]
+ui = ["text", "gfx"]
+light = ["scene3d"]
+# Host-only: use `std` on targets that have it. `parallel` adds a persistent
+# Rayon-backed executor and the threaded software renderer helpers.
+std = []
+parallel = ["std", "dep:rayon"]
+
+[dependencies]
+rayon = { version = "1", optional = true }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "bench_raster"
+required-features = ["gfx"]

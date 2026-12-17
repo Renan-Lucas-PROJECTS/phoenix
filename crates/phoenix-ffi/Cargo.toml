@@ -1,0 +1,25 @@
+[package]
+name = "phoenix-ffi"
+description = "Phoenix stable C ABI: host lifecycle callbacks and minimal draw calls for platform shims"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+name = "phoenix_ffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+phoenix-core = { workspace = true, features = ["gfx", "audio"] }
+phoenix-backend = { workspace = true }
+phoenix-host = { workspace = true, features = ["headless"] }
+
+# This crate is the audited FFI boundary of the workspace.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

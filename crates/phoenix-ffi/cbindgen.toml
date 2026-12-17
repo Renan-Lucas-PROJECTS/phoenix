@@ -1,0 +1,7 @@
+# Optional: regenerate include/phoenix.h from the Rust FFI crate with cbindgen.
+# The checked-in header is maintained by hand to keep the build dependency-free.
+language = "C"
+include_guard = "PHOENIX_H"
+cpp_compat = true
+style = "both"
+documentation_style = "c"

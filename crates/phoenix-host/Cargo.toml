@@ -1,0 +1,23 @@
+[package]
+name = "phoenix-host"
+description = "Phoenix host runtime: portable frame loop tying core, backends and apps together"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[features]
+default = ["headless", "parallel"]
+headless = ["phoenix-backends/headless"]
+fb = ["phoenix-backends/fb"]
+parallel = ["phoenix-core/parallel"]
+
+[dependencies]
+phoenix-core = { workspace = true, features = ["gfx"] }
+phoenix-backend = { workspace = true }
+phoenix-backends = { workspace = true }
+
+[lints]
+workspace = true
