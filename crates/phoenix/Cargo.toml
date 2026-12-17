@@ -24,7 +24,7 @@ fb = ["phoenix-host/fb"]
 
 [dependencies]
 phoenix-core = { workspace = true, default-features = false }
-phoenix-kernels = { workspace = true }
+phoenix-kernels = { workspace = true, optional = true }
 phoenix-backend = { workspace = true }
 phoenix-backends = { workspace = true }
 phoenix-host = { workspace = true, default-features = false }
